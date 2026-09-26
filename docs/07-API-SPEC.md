@@ -1,0 +1,215 @@
+# 07 — API Specification (v1)
+
+REST/JSON over HTTPS. Base URL: `https://api.lendgrid.co.zw/v1` (placeholder). OpenAPI 3.1 is generated from Zod schemas in `packages/schemas`. This document fixes the contract shape; the generated spec is the source of truth once code exists.
+
+## 1. Conventions
+
+| Topic | Rule |
+|---|---|
+| Auth (users) | `Authorization: Bearer <JWT>` (15-min access token). Refresh via `POST /auth/refresh` (rotating, httpOnly cookie for web; secure storage for field app) |
+| Auth (machine, M2) | OAuth2 client-credentials → JWT with scopes (`loans:read`, `applications:write` ...) |
+| Tenant | Derived from the token. Never from a header or body |
+| IDs | UUIDv7 strings |
+| Money | `{ "amount": "1250.00", "currency": "USD" }` in API payloads (string decimal to avoid float issues), converted to minor units at the boundary |
+| Dates | `YYYY-MM-DD` for business dates; RFC 3339 UTC for timestamps |
+| Idempotency | `Idempotency-Key` header **required** on all POSTs that create money movements or applications; stored 24h; same key + different body → `409` |
+| Pagination | Cursor-based: `?limit=50&cursor=...` → `{ data:[], next_cursor }` |
+| Filtering | `?state=ACTIVE&branch_id=...&arrears_bucket=31-60` |
+| Errors | RFC 9457 problem+json: `{ type, title, status, detail, code, errors:[{path, message}] }` |
+| Versioning | URL major version; additive changes only within v1 |
+| Rate limits | 600 req/min per user; OTP endpoints 5/15min per phone; `429` with `Retry-After` |
+| Concurrency | `ETag` / `If-Match` on PATCH of mutable resources (applications, products) |
+
+## 2. Endpoints
+
+### 2.1 Auth and users
+```
+POST   /auth/login                 {email, password} → {mfa_required, mfa_token} | tokens
+POST   /auth/mfa/verify            {mfa_token, code} → tokens
+POST   /auth/refresh
+POST   /auth/logout
+POST   /auth/password/forgot | /auth/password/reset
+GET    /me
+GET    /users            POST /users (invite)      PATCH /users/{id}      POST /users/{id}/disable
+GET    /roles            POST /roles               PATCH /roles/{id}
+GET    /branches         POST /branches
+POST   /devices/register   (field app)             POST /devices/{id}/wipe
+```
+
+### 2.2 Borrowers
+```
+POST   /borrowers                           create (individual|business|group)
+GET    /borrowers?q=&phone=&national_id=    search (national_id/phone matched via blind index)
+GET    /borrowers/{id}                      (PII masked unless permission borrower.view_pii → audit logged)
+PATCH  /borrowers/{id}
+POST   /borrowers/{id}/business | /farm | /group-members
+POST   /borrowers/{id}/consents             {purpose, granted, text_version, language, channel, evidence_file_id}
+POST   /borrowers/{id}/consents/{cid}/revoke
+POST   /borrowers/{id}/phone/verify/start   → sends OTP
+POST   /borrowers/{id}/phone/verify/confirm {code}
+POST   /borrowers/{id}/kyc                  triggers KYC vendor check (async)
+GET    /borrowers/{id}/timeline             applications, loans, payments, contacts
+POST   /borrowers/{id}/data-requests        DSAR/erasure request
+```
+
+### 2.3 Files and statements
+```
+POST   /files/presign        {owner_type, owner_id, kind, mime, size, sha256} → {file_id, upload_url, headers}
+POST   /files/{id}/complete
+GET    /files/{id}/url       → short-lived signed download URL (audit logged)
+POST   /statements           {borrower_id, file_id, source_hint} → 202 {statement_id}
+GET    /statements/{id}      → status, tamper_flags, features, summary
+```
+
+### 2.4 Products
+```
+GET    /products             POST /products (draft)     GET /products/{id}
+PATCH  /products/{id}        (draft only)
+POST   /products/{id}/activate                          (creates immutable version)
+POST   /products/{id}/simulate  {amount, term, disbursement_date} → schedule, total cost, APR
+```
+
+### 2.5 Applications and decisioning
+```
+POST   /applications                         create draft
+PATCH  /applications/{id}                    update draft (If-Match)
+POST   /applications/{id}/submit
+POST   /applications/{id}/guarantors
+POST   /applications/{id}/collateral
+POST   /applications/{id}/bureau-reports     {bureau, file_id | pull:true (M2)}
+POST   /applications/{id}/score              (re)run scoring → 202
+GET    /applications/{id}/score-runs
+POST   /applications/{id}/decision           {decision: approve|decline|refer, amount?, term?, reasons[], override_reason?}
+POST   /applications/{id}/offer/send         → key-facts SMS with OTP acceptance
+POST   /applications/{id}/offer/accept       {otp}    (borrower-facing, via pay/offer link)
+POST   /applications/{id}/contract/sign      {otp, signature_file_id?}
+GET    /applications?state=IN_REVIEW&branch_id=&sort=sla
+```
+
+### 2.6 Loans
+```
+GET    /loans                                filters: state, bucket, branch, officer, product, currency
+GET    /loans/{id}                           includes balances, next due, dpd
+GET    /loans/{id}/schedule
+GET    /loans/{id}/transactions              journal-derived history
+GET    /loans/{id}/statement.pdf
+POST   /loans/{id}/settlement-quote          {as_of}
+POST   /loans/{id}/restructure               {new_terms, reason} → requires approval
+POST   /loans/{id}/waivers                   {component, amount, reason} → maker-checker
+POST   /loans/{id}/write-off                 {reason} → maker-checker
+```
+
+### 2.7 Disbursements and payments
+```
+POST   /disbursements                        {loan_id, channel_id, destination} → pending_approval  (Idempotency-Key)
+POST   /disbursements/{id}/approve           (checker ≠ maker)
+POST   /disbursements/{id}/cancel
+GET    /disbursements?status=
+
+POST   /payments                             manual capture {loan_id, amount, method, received_at, reference}  (Idempotency-Key)
+POST   /payments/import                      CSV bulk (async, returns job id)
+POST   /payments/{id}/allocate               {loan_id}  (resolve unmatched/suspense)
+POST   /payments/{id}/reverse                {reason} → maker-checker
+GET    /payments?status=unmatched
+
+POST   /payment-links                        {loan_id, amount?} → {url, expires_at}
+```
+
+### 2.8 Collections
+```
+GET    /collections/worklist?assigned_to=me&date=
+POST   /collections/cases/{id}/actions       {type, outcome, note, gps}
+POST   /collections/cases/{id}/ptp           {amount, promised_on}
+PATCH  /collections/cases/{id}               {assigned_to, status}
+```
+
+### 2.9 Reporting
+```
+GET    /reports/portfolio?as_of=&group_by=branch|product|officer&currency=
+GET    /reports/par?as_of=
+GET    /reports/vintages?product_id=&cohort=month
+GET    /reports/officers?from=&to=
+POST   /exports                              {type: loan_tape|arrears|rbz_return|audit_log, params} → 202 {export_id}
+GET    /exports/{id}                         → status, download url
+```
+
+### 2.10 Field sync
+```
+POST   /sync/push   { device_id, batch_id, mutations: [ {mutation_id, type, entity, payload, client_ts} ] }
+             → { results: [ {mutation_id, status: applied|duplicate|rejected, error?, server_ids?} ] }
+GET    /sync/pull?cursor=&scopes=products,assigned_borrowers,assigned_loans,worklist
+             → { changes: {...}, next_cursor, wipe: false }
+```
+Mutation types (v1): `borrower.create`, `borrower.update_draft`, `business.upsert`, `farm.upsert`, `consent.capture`, `application.create`, `application.update_draft`, `application.submit`, `collection_action.create`, `ptp.create`, `visit.create`.
+
+### 2.11 Inbound provider webhooks (public, signature-verified)
+```
+POST   /webhooks/paynow/{tenant_channel_id}      Paynow result URL (verify hash; then poll status URL)
+POST   /webhooks/ecocash/{tenant_channel_id}     EcoCash callback (verify per provider spec)
+POST   /webhooks/sms/{provider}/dlr              delivery reports
+```
+Always respond `200` quickly after persisting the raw payload. Process asynchronously.
+
+### 2.12 Borrower-facing (public, token-based, rate-limited)
+```
+GET    /p/{token}                 payment link page data (loan ref, amount due, masked name)
+POST   /p/{token}/pay             {method: ecocash|onemoney|card, msisdn?} → provider redirect/USSD push
+GET    /o/{token}                 offer key-facts (amount, fees, APR, schedule)
+POST   /o/{token}/accept          {otp}
+```
+
+## 3. Outbound webhooks (M2)
+Events: `application.decided`, `loan.disbursed`, `payment.received`, `loan.arrears_changed`, `loan.closed`.
+Headers: `X-LendGrid-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + body)>`. Retry with exponential backoff for 24h. Consumers must dedupe on `event.id`.
+
+## 4. Example: create and submit an application
+
+```http
+POST /v1/applications
+Idempotency-Key: 0192a7e4-...-app
+Content-Type: application/json
+
+{
+  "borrower_id": "0192a7e1-....",
+  "product_id": "0192a000-....",
+  "requested": { "amount": "300.00", "currency": "USD" },
+  "requested_term": 4,
+  "purpose": "stock_purchase",
+  "form_version": "trader_v1",
+  "data": {
+    "business": { "daily_sales": "45.00", "stock_value": "250.00", "trading_days_per_month": 26 },
+    "officer_assessment": { "q1": 4, "q2": 3, "q3": 5, "q4": 4, "q5": 3 }
+  }
+}
+```
+```http
+201 Created
+{ "id": "0192a7e5-....", "state": "DRAFT", "etag": "W/\"1\"" }
+```
+```http
+POST /v1/applications/0192a7e5-..../submit
+202 Accepted
+{ "id": "0192a7e5-....", "state": "SUBMITTED" }
+```
+Scoring result (via `GET /applications/{id}/score-runs`):
+```json
+{
+  "data": [{
+    "id": "0192a7e9-....",
+    "scorecard": { "name": "trader_expert", "version": "1.0.0", "role": "champion" },
+    "score": 662, "band": "B",
+    "recommendation": "approve",
+    "recommended_limit": { "amount": "280.00", "currency": "USD" },
+    "affordability": {
+      "net_monthly_income": { "amount": "310.00", "currency": "USD" },
+      "max_installment": { "amount": "155.00", "currency": "USD" },
+      "dsr_cap": 0.5
+    },
+    "reason_codes": ["SHORT_BUSINESS_TENURE", "LOW_MIN_BALANCE"],
+    "policy_results": [{ "rule": "MAX_DPD_CURRENT", "passed": true }]
+  }]
+}
+```
+
+## 5. Error codes (non-exhaustive)
+`TENANT_SUSPENDED`, `PERMISSION_DENIED`, `APPROVAL_LIMIT_EXCEEDED`, `MAKER_CHECKER_VIOLATION`, `CONSENT_MISSING`, `INVALID_STATE_TRANSITION`, `CURRENCY_MISMATCH`, `IDEMPOTENCY_CONFLICT`, `DUPLICATE_BORROWER`, `PRODUCT_NOT_ACTIVE`, `AMOUNT_OUT_OF_RANGE`, `DSR_CAP_EXCEEDED`, `PROVIDER_UNAVAILABLE`, `PAYMENT_ALREADY_ALLOCATED`.

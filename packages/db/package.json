@@ -1,0 +1,28 @@
+{
+  "name": "@lendgrid/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "files": ["dist", "migrations"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:rls": "vitest run test/rls.spec.ts",
+    "migrate": "tsc -p tsconfig.build.json && node dist/cli/migrate.js",
+    "seed": "tsc -p tsconfig.build.json && node dist/cli/seed.js"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.44.0",
+    "postgres": "^3.4.0",
+    "uuidv7": "^1.0.2",
+    "@node-rs/argon2": "^2.0.2"
+  },
+  "devDependencies": {
+    "@lendgrid/config": "workspace:*",
+    "@electric-sql/pglite": "^0.3.0"
+  }
+}

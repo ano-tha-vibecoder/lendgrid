@@ -1,0 +1,36 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { PGlite } from '@electric-sql/pglite';
+import { citext } from '@electric-sql/pglite/contrib/citext';
+import { MigrationChecksumError, runMigrations } from '../src/migrate.js';
+import { pgliteMigrationTarget } from '../src/drivers.js';
+
+describe('runMigrations', () => {
+  it('applies each migration once', async () => {
+    const pg = new PGlite({ extensions: { citext } });
+    const target = pgliteMigrationTarget(pg);
+    expect(await runMigrations(target)).toEqual(['0000_platform.sql', '0001_tenancy_identity.sql', '0002_auth_audit.sql']);
+    expect(await runMigrations(target)).toEqual([]);
+    await pg.close();
+  });
+
+  it('rolls back a failing migration and refuses edited ones', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lendgrid-mig-'));
+    const pg = new PGlite();
+    const target = pgliteMigrationTarget(pg);
+
+    writeFileSync(join(dir, '0001_a.sql'), 'CREATE TABLE a (id int);');
+    writeFileSync(join(dir, '0002_b.sql'), 'CREATE TABLE b (id int); SELECT 1/0;');
+    await expect(runMigrations(target, dir)).rejects.toThrow(/division by zero/);
+    expect((await pg.query(`SELECT to_regclass('b') AS t`)).rows).toEqual([{ t: null }]);
+
+    writeFileSync(join(dir, '0002_b.sql'), 'CREATE TABLE b (id int);');
+    expect(await runMigrations(target, dir)).toEqual(['0002_b.sql']);
+
+    writeFileSync(join(dir, '0001_a.sql'), 'CREATE TABLE a (id bigint);');
+    await expect(runMigrations(target, dir)).rejects.toThrow(MigrationChecksumError);
+    await pg.close();
+  });
+});

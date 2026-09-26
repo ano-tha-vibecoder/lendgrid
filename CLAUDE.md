@@ -1,0 +1,64 @@
+# CLAUDE.md: Guidance for AI coding agents in the LendGrid repo
+
+## What this is
+A multi-tenant lending OS for Zimbabwean microfinance institutions. Read `docs/02-PRODUCT.md` (scope), `docs/03-ARCHITECTURE.md` (design), and `docs/05-DATA-MODEL.md` (schema) before large changes.
+
+## Stack
+- pnpm workspaces + Turborepo; Node 22; TypeScript strict
+- `apps/api`: NestJS 11 modular monolith + BullMQ workers (`src/worker.ts`)
+- `apps/web`: Next.js 15 App Router, Tailwind 4, Iconly icons (`react-iconly`, wrapped in `IconlyProvider` in `components/providers.tsx`); TanStack Query and shadcn/ui to add
+- `apps/field`: Expo (React Native), expo-sqlite, outbox sync
+- `services/scoring`: Python 3.12, FastAPI, pandas, scikit-learn, pdfplumber; `uv` for deps; pytest
+- Postgres 16 (Drizzle ORM + SQL migrations), Redis 7, S3-compatible storage (MinIO locally)
+- `packages/db`: SQL migrations (`migrations/*.sql`, source of truth for DDL + RLS), Drizzle schema, `withTenant`, migrator, demo seed
+
+## Commands
+```
+pnpm i
+cp .env.example .env  # fill JWT_SECRET / DATA_ENCRYPTION_KEY (commands in the file)
+pnpm dev                                                       # api :4000 + web :3000; default DATABASE_URL=pglite://… needs no Docker
+# With Docker instead: docker compose -f infra/docker/docker-compose.dev.yml up -d, set postgres URLs in .env, then
+# pnpm db:migrate && pnpm db:seed
+# Demo sign-in: organisation "harare" or "byo"; officer@<org>.demo (no 2FA) or admin@<org>.demo (forced TOTP setup); password lendgrid-dev-only
+pnpm test                                                      # all TS tests
+pnpm test:rls                                                  # tenant isolation suite (PGlite in-process; no Docker needed)
+cd services/scoring && uv run pytest
+```
+
+## Non-negotiable rules
+1. **Money:** use `packages/money`. Integer minor units (`bigint`) + currency code. Never floats. Never add different currencies. API payloads use string decimals. ZiG uses its ISO 4217 code `ZWG`.
+2. **Loan maths lives only in `packages/loan-engine`** as pure functions with unit + property tests (fast-check). Do not compute schedules, interest, penalties or allocations anywhere else.
+3. **Ledger:** every money movement posts a balanced journal entry via `LedgerService.post()` inside the same DB transaction as the state change. Journal rows are immutable; corrections are reversals.
+4. **Tenancy:** every DB access runs through `withTenant(tenantId, tx => ...)`, which sets `app.tenant_id`. Every new tenant table calls `SELECT lendgrid_enable_tenant_rls('<table>')` in its migration and gets seed rows for both demo tenants; the RLS suite discovers tables from the catalogue and fails otherwise. References between tenant tables use composite FKs `(tenant_id, x_id)`, because FK checks bypass RLS. Never use the bypass role in app code.
+5. **Module boundaries:** import another module only via its `index.ts` public service. No cross-module table access. Cross-module side effects go through domain events / the outbox.
+6. **Idempotency:** POSTs that move money or create applications require `Idempotency-Key`. Webhook handlers dedupe on the provider reference. Payment "unknown" states are never blind-retried: look up first.
+7. **Security:** permissions are checked server-side (`@RequirePermission`). Maker ≠ checker is enforced in the service layer. No PII in logs. PII reads call `audit.logPiiAccess()`. Encrypted fields go through `CryptoService`.
+8. **Consent gate:** no scoring, bureau pull or statement analysis without a matching active consent record.
+9. **Scoring:** never use gender, religion, ethnicity, marital status or home district as model features. Every decision stores full inputs + scorecard version in `score_runs` so it can be replayed.
+10. **Migrations:** backward-compatible (expand → migrate → contract). No destructive changes in one step.
+
+## Style
+- Zod schemas in `packages/schemas` are the contract source; generate OpenAPI from them.
+- Errors: RFC 9457 problem+json with a stable `code`.
+- Business dates are `date` in `Africa/Harare`; timestamps are UTC `timestamptz`.
+- Tests: co-locate `*.spec.ts`; integration tests hit a real Postgres (testcontainers), not mocks.
+- Keep PRs small; update docs when behaviour changes.
+
+## First tasks (Sprint 0/1)
+1. [partial] Scaffold the monorepo per `docs/03-ARCHITECTURE.md` §3: `apps/api`, `apps/web` and the packages exist; `apps/field`, `services/scoring` and the BullMQ worker do not yet.
+2. [done] `packages/money` (Money type, parse/format, allocate-by-ratio with remainder handling).
+3. [done] `packages/loan-engine`: `generateSchedule`, `computeAPR`, `allocatePayment`. Partner fixtures go in `docs/fixtures/partner-schedules/` (format in its README); none exist yet.
+4. [done] Schema for §1 (tenancy/identity) + RLS helper + `pnpm test:rls`.
+5. [done] Auth in `apps/api/src/modules/identity`: login (org slug + email + password), lockout, refresh rotation with reuse detection, mandatory TOTP for Admin/Finance/Credit Analyst, global `AuthGuard` + `@RequirePermission`. Web login flow in `apps/web`.
+
+## Auth conventions
+- Routes are authenticated by default; mark exceptions `@Public()`. `@AllowMfaPending()` only for endpoints a not-yet-enrolled privileged user needs.
+- Login resolves the tenant through `tenant_directory` (the one table readable without tenant context; see `PLATFORM_TABLES` in the RLS test).
+- Access JWT 15 min (memory only in the web app). Refresh token `<tenant>.<session>.<secret>`: httpOnly SameSite=Strict cookie on `/v1/auth` for web, response body for `X-Client: field`.
+- Rate limiter is in-memory: replace with Redis before running more than one API instance.
+- Not built yet: password reset, user invite/management, OpenAPI generation, shadcn/ui (web uses plain Tailwind for now), React Query.
+
+## Loan-engine conventions to confirm with design partners
+- A monthly quoted rate on a weekly/fortnightly schedule is converted by year fraction (month = 1/12, week = 1/52, day = 1/365).
+- Fixed annuity payment with the last instalment absorbing rounding; falls back to per-period re-amortisation only when a fixed payment would clear the loan early.
+- Grace periods are interest-free and delay the first instalment. `upfront_added` fees are charged with instalment 1.

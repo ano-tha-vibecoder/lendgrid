@@ -1,0 +1,23 @@
+{
+  "name": "lendgrid",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:rls": "pnpm --filter @lendgrid/db test:rls",
+    "db:migrate": "pnpm --filter @lendgrid/db migrate",
+    "db:seed": "pnpm --filter @lendgrid/db seed",
+    "dev": "turbo run dev"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0",
+    "@types/node": "^22.15.0"
+  }
+}

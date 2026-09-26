@@ -1,0 +1,37 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
+import { tenantDirectory, tenants, type Db, type Tx } from '@lendgrid/db';
+import { DB } from '../../common/database.js';
+
+export interface TenantSummary {
+  id: string;
+  name: string;
+  status: 'trial' | 'active' | 'suspended' | 'closed';
+}
+
+@Injectable()
+export class TenancyService {
+  constructor(@Inject(DB) private readonly db: Db) {}
+
+  /** Maps a login organisation slug to a tenant id. The only lookup allowed without tenant context. */
+  async resolveSlug(slug: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ tenantId: tenantDirectory.tenantId })
+      .from(tenantDirectory)
+      .where(eq(tenantDirectory.slug, slug));
+    return row?.tenantId ?? null;
+  }
+
+  /** Reads the current tenant inside a withTenant transaction. */
+  async getTenant(tx: Tx, id: string): Promise<TenantSummary | null> {
+    const [row] = await tx
+      .select({ id: tenants.id, name: tenants.name, status: tenants.status })
+      .from(tenants)
+      .where(eq(tenants.id, id));
+    return row ?? null;
+  }
+
+  isOperational(tenant: TenantSummary): boolean {
+    return tenant.status === 'trial' || tenant.status === 'active';
+  }
+}

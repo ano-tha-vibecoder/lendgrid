@@ -1,0 +1,79 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+  /* Brand: deep forest green with a harvest-gold accent. */
+  --color-forest-950: #06231b;
+  --color-forest-900: #0b3327;
+  --color-forest-800: #114434;
+  --color-forest-700: #175a44;
+  --color-forest-600: #1d7355;
+  --color-forest-500: #23906a;
+  --color-forest-100: #dcefe6;
+  --color-forest-50: #eef7f2;
+  --color-gold-400: #efc15a;
+  --color-gold-300: #f5d68f;
+
+  /* Neutrals, slightly warm. */
+  --color-canvas: #f6f5f1;
+  --color-surface: #ffffff;
+  --color-ink: #121a17;
+  --color-ink-soft: #3c4843;
+  --color-muted: #6b7671;
+  --color-line: #e3e1da;
+  --color-line-strong: #cfccc2;
+
+  --color-danger: #b42318;
+  --color-danger-soft: #fdecea;
+  --color-warn: #8a5a00;
+  --color-warn-soft: #fff5dc;
+
+  --animate-shake: shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  --animate-rise: rise 0.38s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-pop: pop 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  --animate-draw: draw 0.6s 0.15s ease-out both;
+
+  @keyframes shake {
+    10%, 90% { transform: translateX(-1px); }
+    20%, 80% { transform: translateX(3px); }
+    30%, 50%, 70% { transform: translateX(-6px); }
+    40%, 60% { transform: translateX(6px); }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes pop {
+    from { opacity: 0; transform: scale(0.6); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  @keyframes draw {
+    from { stroke-dashoffset: 48; }
+    to { stroke-dashoffset: 0; }
+  }
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+/* Iconly renders inline SVGs; keep them aligned with text. */
+.iconly svg {
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

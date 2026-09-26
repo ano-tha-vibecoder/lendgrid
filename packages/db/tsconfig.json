@@ -1,0 +1,5 @@
+{
+  "extends": "@lendgrid/config/tsconfig.base.json",
+  "compilerOptions": { "rootDir": ".", "outDir": "dist" },
+  "include": ["src", "test"]
+}
