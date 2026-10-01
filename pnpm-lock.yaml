@@ -32,6 +32,9 @@ importers:
       '@lendgrid/schemas':
         specifier: workspace:*
         version: link:../../packages/schemas
+      '@lendgrid/scoring':
+        specifier: workspace:*
+        version: link:../../packages/scoring
       '@nestjs/common':
         specifier: ^11.1.0
         version: 11.2.6(reflect-metadata@0.2.2)(rxjs@7.8.2)
@@ -186,6 +189,22 @@ importers:
       '@lendgrid/config':
         specifier: workspace:*
         version: link:../config
+
+  packages/scoring:
+    dependencies:
+      '@lendgrid/loan-engine':
+        specifier: workspace:*
+        version: link:../loan-engine
+      '@lendgrid/money':
+        specifier: workspace:*
+        version: link:../money
+    devDependencies:
+      '@lendgrid/config':
+        specifier: workspace:*
+        version: link:../config
+      fast-check:
+        specifier: ^4.1.0
+        version: 4.10.2
 
 packages:
 

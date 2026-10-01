@@ -11,7 +11,11 @@ const Env = z.object({
   DATA_ENCRYPTION_KEY: z
     .string()
     .refine((v) => Buffer.from(v, 'base64').length === 32, 'DATA_ENCRYPTION_KEY must be base64 of 32 bytes'),
-  WEB_ORIGIN: z.url().default('http://localhost:3000'),
+  /** One origin, or several separated by commas (e.g. the back office and the prototype). */
+  WEB_ORIGIN: z
+    .string()
+    .default('http://localhost:3000')
+    .refine((v) => v.split(',').every((o) => URL.canParse(o.trim())), 'WEB_ORIGIN must be one or more URLs separated by commas'),
   SEED_PASSWORD: z.string().default('lendgrid-dev-only'),
 });
 

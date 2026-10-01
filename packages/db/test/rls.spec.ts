@@ -108,6 +108,38 @@ describe('RLS coverage', () => {
     expect(rows[0]).toEqual({ ins: true, upd: false, del: false });
   });
 
+  it('score runs, decisions and sign-offs are append-only for the application role', async () => {
+    for (const table of ['score_runs', 'credit_decisions', 'decision_signoffs']) {
+      const { rows } = await pg.query<{ ins: boolean; upd: boolean; del: boolean }>(
+        `SELECT has_table_privilege(current_user, $1, 'INSERT') AS ins,
+                has_table_privilege(current_user, $1, 'UPDATE') AS upd,
+                has_table_privilege(current_user, $1, 'DELETE') AS del`,
+        [table],
+      );
+      expect(rows[0], table).toEqual({ ins: true, upd: false, del: false });
+    }
+  });
+
+  it('the database refuses a sign-off by the person who made the decision', async () => {
+    // A fresh decision that needs a sign-off, then a sign-off attempt by its own decider.
+    const [run] = await withTenant(db, A, (tx) => tx.select().from(schema.scoreRuns).limit(1));
+    const decisionId = newId();
+    const runId = newId();
+    await withTenant(db, A, async (tx) => {
+      await tx.insert(schema.scoreRuns).values({ ...run!, id: runId, createdAt: new Date() });
+      await tx.insert(schema.creditDecisions).values({
+        id: decisionId, tenantId: A, scoreRunId: runId, decidedBy: run!.createdBy, decision: 'approve', amountMinor: 10_000n,
+        isOverride: true, reasonCategory: 'Other', reason: 'Test: approving a decline needs sign-off', aboveCap: false, needsSignoff: true,
+      });
+    });
+    await expectPgError(
+      withTenant(db, A, (tx) =>
+        tx.insert(schema.decisionSignoffs).values({ id: newId(), tenantId: A, decisionId, signedBy: run!.createdBy, approved: true }),
+      ),
+      /maker_checker/,
+    );
+  });
+
   it('the application role cannot bypass RLS', async () => {
     const { rows } = await pg.query<{ rolbypassrls: boolean; rolsuper: boolean }>(
       `SELECT rolbypassrls, rolsuper FROM pg_roles WHERE rolname = current_user`,
