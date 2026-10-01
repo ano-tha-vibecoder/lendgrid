@@ -6,7 +6,10 @@ import {
   approvalLimits,
   auditLog,
   branches,
+  creditDecisions,
+  decisionSignoffs,
   devices,
+  scoreRuns,
   roles,
   sessions,
   tenantDirectory,
@@ -19,9 +22,15 @@ import { withTenant, type Db } from './tenant.js';
 /** System roles from docs/02-PRODUCT.md §6.1 A. Permission strings are checked server-side. */
 export const SYSTEM_ROLES: Record<string, string[]> = {
   Admin: ['*'],
-  'Branch Manager': ['role.read', 'borrower.read', 'borrower.write', 'application.read', 'application.approve', 'loan.read', 'report.read'],
-  'Loan Officer': ['borrower.read', 'borrower.write', 'application.read', 'application.write', 'loan.read'],
-  'Credit Analyst': ['borrower.read', 'borrower.view_pii', 'application.read', 'application.approve', 'loan.read'],
+  'Branch Manager': [
+    'role.read', 'borrower.read', 'borrower.write', 'application.read', 'application.approve', 'loan.read', 'report.read',
+    'application.score', 'application.decide', 'application.override.signoff',
+  ],
+  'Loan Officer': ['borrower.read', 'borrower.write', 'application.read', 'application.write', 'loan.read', 'application.score', 'application.decide'],
+  'Credit Analyst': [
+    'borrower.read', 'borrower.view_pii', 'application.read', 'application.approve', 'loan.read',
+    'application.score', 'application.decide', 'application.override.signoff',
+  ],
   Collections: ['borrower.read', 'loan.read', 'collection.write'],
   Finance: ['loan.read', 'loan.disburse.create', 'loan.disburse.approve', 'payment.write', 'report.read'],
   Auditor: ['borrower.read', 'application.read', 'loan.read', 'report.read', 'audit.read'],
@@ -66,13 +75,16 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
 
       const adminId = newId();
       const officerId = newId();
+      const managerId = newId();
       await tx.insert(users).values([
         { id: adminId, tenantId: t.id, email: `admin@${t.slug}.demo`, fullName: 'Demo Admin', passwordHash, status: 'active' },
         { id: officerId, tenantId: t.id, email: `officer@${t.slug}.demo`, fullName: 'Demo Officer', passwordHash, status: 'active' },
+        { id: managerId, tenantId: t.id, email: `manager@${t.slug}.demo`, fullName: 'Demo Branch Manager', passwordHash, status: 'active' },
       ]);
       await tx.insert(userRoles).values([
         { id: newId(), tenantId: t.id, userId: adminId, roleId: roleIds.Admin! },
         { id: newId(), tenantId: t.id, userId: officerId, roleId: roleIds['Loan Officer']!, branchId: branchIds[0]! },
+        { id: newId(), tenantId: t.id, userId: managerId, roleId: roleIds['Branch Manager']!, branchId: branchIds[0]! },
       ]);
       await tx.insert(approvalLimits).values([
         { id: newId(), tenantId: t.id, roleId: roleIds['Loan Officer']!, action: 'application.approve', currency: 'USD', maxAmountMinor: 50_000n },
@@ -90,6 +102,22 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
         expiresAt: new Date(Date.now() + 30 * 86_400_000),
       });
       await tx.insert(auditLog).values({ tenantId: t.id, actorType: 'system', action: 'tenant.seed', entityType: 'tenant', entityId: t.id });
+
+      // One overridden decision with its sign-off, so the decisioning tables have rows for the RLS suite.
+      // inputs_enc is a marker, not real ciphertext: replaying a seed run reports INPUTS_UNREADABLE.
+      const runId = newId();
+      const decisionId = newId();
+      await tx.insert(scoreRuns).values({
+        id: runId, tenantId: t.id, applicantRef: 'SEED-0001', runId: 'seed0000', scorecardVersion: 'expert-0.2.0',
+        inputsEnc: new TextEncoder().encode('seed'), consentGiven: true, consentVersion: 'seed', score: 500, band: 'E',
+        recommendation: 'decline', limitMinor: 0n, maxAffordableMinor: 30_000n, result: { seed: true }, createdBy: officerId,
+      });
+      await tx.insert(creditDecisions).values({
+        id: decisionId, tenantId: t.id, scoreRunId: runId, decidedBy: officerId, decision: 'approve', amountMinor: 20_000n,
+        isOverride: true, reasonCategory: 'Policy exception', reason: 'Seed row: committee exception for a long-standing client',
+        aboveCap: false, needsSignoff: true,
+      });
+      await tx.insert(decisionSignoffs).values({ id: newId(), tenantId: t.id, decisionId, signedBy: managerId, approved: true, note: 'seed' });
     });
   }
 }

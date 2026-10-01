@@ -9,6 +9,7 @@ import { CoreModule } from './common/core.module.js';
 import type { Database } from './common/database.js';
 import { ProblemFilter } from './common/problem.filter.js';
 import { AuditModule } from './modules/audit/index.js';
+import { DecisioningModule } from './modules/decisioning/index.js';
 import { HealthModule } from './modules/health/health.controller.js';
 import { IdentityModule } from './modules/identity/index.js';
 import { TenancyModule } from './modules/tenancy/index.js';
@@ -18,7 +19,7 @@ class AppModule {
   static forRoot(config: AppConfig, database: Database): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forRoot(config, database), TenancyModule, AuditModule, IdentityModule, HealthModule],
+      imports: [CoreModule.forRoot(config, database), TenancyModule, AuditModule, IdentityModule, HealthModule, DecisioningModule],
     };
   }
 }
@@ -32,8 +33,9 @@ export async function createApp(config: AppConfig, database: Database): Promise<
   app.set('trust proxy', 1);
   app.use(helmet());
   app.use(cookieParser());
-  app.useBodyParser('json', { limit: '100kb' });
-  app.enableCors({ origin: config.WEB_ORIGIN, credentials: true });
+  // Large enough for a six-month statement (up to 5,000 rows) sent with a score run.
+  app.useBodyParser('json', { limit: '1mb' });
+  app.enableCors({ origin: config.WEB_ORIGIN.split(',').map((o) => o.trim()), credentials: true });
   app.useGlobalFilters(new ProblemFilter());
   app.enableShutdownHooks();
   return app;

@@ -19,9 +19,11 @@ cp .env.example .env  # fill JWT_SECRET / DATA_ENCRYPTION_KEY (commands in the f
 pnpm dev                                                       # api :4000 + web :3000; default DATABASE_URL=pglite://… needs no Docker
 # With Docker instead: docker compose -f infra/docker/docker-compose.dev.yml up -d, set postgres URLs in .env, then
 # pnpm db:migrate && pnpm db:seed
-# Demo sign-in: organisation "harare" or "byo"; officer@<org>.demo (no 2FA) or admin@<org>.demo (forced TOTP setup); password lendgrid-dev-only
+# Demo sign-in: organisation "harare" or "byo"; officer@<org>.demo or manager@<org>.demo (no 2FA) or admin@<org>.demo (forced TOTP setup); password lendgrid-dev-only
+# The seed only runs for a new database: after pulling seed changes, delete .data/pglite to get new users and permissions.
 pnpm test                                                      # all TS tests
 pnpm test:rls                                                  # tenant isolation suite (PGlite in-process; no Docker needed)
+pnpm --filter @lendgrid/api build && node apps/api/scripts/loadtest.mjs   # decisioning load test → docs/loadtest-results.md
 cd services/scoring && uv run pytest
 ```
 
@@ -50,6 +52,12 @@ cd services/scoring && uv run pytest
 3. [done] `packages/loan-engine`: `generateSchedule`, `computeAPR`, `allocatePayment`. Partner fixtures go in `docs/fixtures/partner-schedules/` (format in its README); none exist yet.
 4. [done] Schema for §1 (tenancy/identity) + RLS helper + `pnpm test:rls`.
 5. [done] Auth in `apps/api/src/modules/identity`: login (org slug + email + password), lockout, refresh rotation with reuse detection, mandatory TOTP for Admin/Finance/Credit Analyst, global `AuthGuard` + `@RequirePermission`. Web login flow in `apps/web`.
+6. [done] Decisioning: `packages/scoring` (Phase A expert scorecard, ported from LendGrid-demo; `test/parity.spec.ts` pins identical results), migration `0003_decisioning.sql` (score_runs with AES-GCM-encrypted inputs, append-only credit_decisions and decision_signoffs, maker-checker trigger), `apps/api/src/modules/decisioning` (`POST /score-runs`, `GET /score-runs/:id/replay`, `POST /decisions`, `GET /decisions`, `POST /decisions/:id/signoff`). Scoring still runs in TypeScript; the Python service is for statement PDFs and later models.
+
+## Scoring conventions
+- `packages/scoring` and `LendGrid-demo/src/lib/{scorecard,scoring,statement,counterfactual}.ts` must stay identical in behaviour. Change both, and keep both parity tests green.
+- Scorecard settings are versioned JSON in `packages/scoring/src/scorecards`. A new version is a new file; never edit a version that has decisions against it, or replays will differ.
+- The server recomputes override, above-cap and needs-sign-off from the stored score run; never trust those from a client.
 
 ## Auth conventions
 - Routes are authenticated by default; mark exceptions `@Public()`. `@AllowMfaPending()` only for endpoints a not-yet-enrolled privileged user needs.

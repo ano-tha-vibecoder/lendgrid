@@ -1,0 +1,13 @@
+{
+  "extends": "@lendgrid/config/tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist",
+    "resolveJsonModule": true
+  },
+  "include": [
+    "src",
+    "test",
+    "src/scorecards/*.json"
+  ]
+}
