@@ -49,6 +49,17 @@ describe('public surface', () => {
     await request(http).get('/v1/health').expect(200, { status: 'ok' });
   });
 
+  it('reports readiness from the database (Redis skipped when not configured)', async () => {
+    await request(http).get('/v1/health/ready').expect(200, { status: 'ok', checks: { database: 'ok', redis: 'skipped' } });
+  });
+
+  it('echoes a well-formed X-Request-Id and replaces a malformed one', async () => {
+    const kept = await request(http).get('/v1/health').set('X-Request-Id', 'proxy-req-12345678').expect(200);
+    expect(kept.headers['x-request-id']).toBe('proxy-req-12345678');
+    const replaced = await request(http).get('/v1/health').set('X-Request-Id', 'x"><script>').expect(200);
+    expect(replaced.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
   it('rejects protected routes without a token as problem+json', async () => {
     const res = await request(http).get('/v1/me').expect(401);
     expect(res.headers['content-type']).toMatch(/application\/problem\+json/);

@@ -62,8 +62,8 @@ export class AuthService {
   ) {}
 
   async login(input: LoginRequest, meta: RequestMeta): Promise<LoginResult> {
-    this.limit(`login:ip:${meta.ip}`, 30, 15 * MINUTE);
-    this.limit(`login:acct:${input.organisation}:${input.email}`, 10, 15 * MINUTE);
+    await this.limit(`login:ip:${meta.ip}`, 30, 15 * MINUTE);
+    await this.limit(`login:acct:${input.organisation}:${input.email}`, 10, 15 * MINUTE);
 
     const tenantId = await this.tenancy.resolveSlug(input.organisation);
     if (!tenantId) {
@@ -122,7 +122,7 @@ export class AuthService {
 
   async verifyMfa(input: MfaVerifyRequest, meta: RequestMeta): Promise<IssuedTokens> {
     const { userId, tenantId } = await this.tokens.verifyMfa(input.mfa_token);
-    this.limit(`mfa:${userId}`, 5, 5 * MINUTE);
+    await this.limit(`mfa:${userId}`, 5, 5 * MINUTE);
 
     const outcome = await withTenant(this.db, tenantId, async (tx) => {
       const [user] = await tx
@@ -158,7 +158,7 @@ export class AuthService {
   }
 
   async refresh(raw: string | undefined, meta: RequestMeta): Promise<IssuedTokens> {
-    this.limit(`refresh:ip:${meta.ip}`, 120, MINUTE);
+    await this.limit(`refresh:ip:${meta.ip}`, 120, MINUTE);
     const presented = this.tokens.parseRefresh(raw);
     const { tenantId, sessionId, secret } = presented;
 
@@ -262,7 +262,7 @@ export class AuthService {
 
   /** Confirms the authenticator works, turns TOTP on, and upgrades the current session to pwd+otp. */
   async mfaEnable(principal: Principal, code: string, meta: RequestMeta): Promise<IssuedTokens> {
-    this.limit(`mfa-enable:${principal.userId}`, 5, 5 * MINUTE);
+    await this.limit(`mfa-enable:${principal.userId}`, 5, 5 * MINUTE);
     const result = await withTenant(this.db, principal.tenantId, async (tx) => {
       const [user] = await tx
         .select({ totpEnabledAt: users.totpEnabledAt, totpSecretEnc: users.totpSecretEnc })
@@ -368,8 +368,8 @@ export class AuthService {
     }
   }
 
-  private limit(key: string, max: number, windowMs: number): void {
-    const retryAfter = this.limiter.hit(key, max, windowMs);
+  private async limit(key: string, max: number, windowMs: number): Promise<void> {
+    const retryAfter = await this.limiter.hit(key, max, windowMs);
     if (retryAfter > 0) {
       throw new AppError(429, 'RATE_LIMITED', 'Too many attempts', `Try again in ${retryAfter} seconds.`, undefined, {
         'Retry-After': String(retryAfter),

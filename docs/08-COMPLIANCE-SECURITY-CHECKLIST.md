@@ -32,7 +32,7 @@ I am not a lawyer. Treat this as a working checklist to take to a Zimbabwean leg
 - [ ] Suspicious-activity flags exported to the MFI's compliance officer (the platform does not file STRs itself)
 
 ## D. Security (target: OWASP ASVS Level 2)
-- [ ] TLS everywhere; HSTS; secure cookies; CSP on web
+- [x] TLS everywhere; HSTS; secure cookies; CSP on web (Caddy TLS + HSTS, nonce CSP in `apps/web/src/middleware.ts`)
 - [ ] argon2id; TOTP 2FA for privileged roles; lockout and rate limits; session revocation
 - [ ] RBAC + approval limits + maker-checker enforced server-side
 - [ ] Postgres RLS on all tenant tables + CI isolation test

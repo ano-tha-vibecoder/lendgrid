@@ -33,8 +33,10 @@ export class ProblemFilter implements ExceptionFilter {
         code: notFound ? 'NOT_FOUND' : status === 400 ? 'VALIDATION_FAILED' : 'INTERNAL',
       };
     } else {
-      // Log the class and stack only: driver messages can contain query parameters (PII).
-      this.logger.error(exception instanceof Error ? `${exception.name}\n${exception.stack}` : 'Unknown error');
+      // Log the class and stack frames only: driver messages can contain query parameters (PII),
+      // and the first line of `stack` repeats the message.
+      const frames = exception instanceof Error ? (exception.stack ?? '').split('\n').filter((l) => /^\s+at /.test(l)).join('\n') : '';
+      this.logger.error(exception instanceof Error ? `Unhandled ${exception.name}` : 'Unhandled non-Error exception', frames);
       problem = { type: TYPE_BASE + 'internal', title: 'Internal server error', status: 500, code: 'INTERNAL' };
     }
     res.status(problem.status).type('application/problem+json').json(problem);
