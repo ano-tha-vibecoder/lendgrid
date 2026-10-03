@@ -77,6 +77,11 @@ jobs:
           WEB_ORIGIN: https://ci.lendgrid.invalid
           JWT_SECRET: ci-jwt-secret-ci-jwt-secret-ci-jwt-secret
           DATA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          # Not contacted by the smoke test; production config requires them.
+          FILE_STORAGE: s3
+          S3_BUCKET: ci-files
+          S3_ENDPOINT: http://localhost:9000
+          CLAMAV_HOST: localhost
         run: |
           node apps/api/dist/main.js > api.log 2>&1 &
           for i in $(seq 1 30); do curl -sf localhost:4000/v1/health/ready && break; sleep 1; done

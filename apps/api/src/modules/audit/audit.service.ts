@@ -21,6 +21,20 @@ export interface AuditEntry {
 
 @Injectable()
 export class AuditService {
+  /**
+   * Records that a user saw unmasked personal data (CLAUDE.md rule 7). Names the fields, never their values.
+   * Call it in the same transaction as the read so the record exists whenever the data was served.
+   */
+  async logPiiAccess(
+    tx: Tx,
+    entry: { tenantId: string; actorId: string; entityType: string; entityId: string; fields: string[]; meta?: RequestMeta },
+  ): Promise<void> {
+    await this.record(tx, {
+      tenantId: entry.tenantId, actorType: 'user', actorId: entry.actorId, action: 'pii.read', entityType: entry.entityType,
+      entityId: entry.entityId, after: { fields: entry.fields }, ...(entry.meta ? { meta: entry.meta } : {}),
+    });
+  }
+
   /** Writes in the caller's transaction so the audit row commits or rolls back with the change it records. */
   async record(tx: Tx, entry: AuditEntry): Promise<void> {
     await tx.insert(auditLog).values({

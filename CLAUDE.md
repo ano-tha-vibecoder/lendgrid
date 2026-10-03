@@ -54,6 +54,7 @@ cd services/scoring && uv run pytest
 5. [done] Auth in `apps/api/src/modules/identity`: login (org slug + email + password), lockout, refresh rotation with reuse detection, mandatory TOTP for Admin/Finance/Credit Analyst, global `AuthGuard` + `@RequirePermission`. Web login flow in `apps/web`.
 6. [done] Decisioning: `packages/scoring` (Phase A expert scorecard, ported from LendGrid-demo; `test/parity.spec.ts` pins identical results), migration `0003_decisioning.sql` (score_runs with AES-GCM-encrypted inputs, append-only credit_decisions and decision_signoffs, maker-checker trigger), `apps/api/src/modules/decisioning` (`POST /score-runs`, `GET /score-runs/:id/replay`, `POST /decisions`, `GET /decisions`, `POST /decisions/:id/signoff`). Scoring still runs in TypeScript; the Python service is for statement PDFs and later models.
 7. [done] Products + ledger (S2): migration `0004_products_ledger.sql` (versioned `loan_products` frozen once active by trigger; `ledger_accounts`, `journal_entries`, `journal_lines` append-only with a deferred balance trigger), `apps/api/src/modules/products` (`/products` CRUD on drafts with If-Match, `activate`, `revise`, `retire`, `simulate`), `apps/api/src/modules/ledger` (`LedgerService.post/reverse/ensureChart`, read-only `/ledger/*`), web pages `/products`, `/products/[id]`, `/ledger`. Partner-schedule fixtures still missing, so "matches partner contracts" is unverified.
+8. [done] Borrowers, KYC, consent and files (S3): migration `0005_borrowers_kyc.sql` (borrowers with AES-GCM national ID + HMAC blind indexes, businesses, farms, groups, append-only consents with revoke-only grant, files, phone OTP challenges, KYC checks), `apps/api/src/modules/borrowers` (create with duplicate detection, search, masked reads + audited `?reveal=pii`, consent capture/revoke, phone OTP, manual KYC with maker ≠ checker), `apps/api/src/modules/files` (presign → PUT → complete with size/SHA-256/magic-byte checks and ClamAV scan; S3 or local disk), web `/borrowers`, `/borrowers/new`, `/borrowers/[id]`. No real SMS provider or KYC vendor yet.
 
 ## Scoring conventions
 - `packages/scoring` and `LendGrid-demo/src/lib/{scorecard,scoring,statement,counterfactual}.ts` must stay identical in behaviour. Change both, and keep both parity tests green.
@@ -73,6 +74,14 @@ cd services/scoring && uv run pytest
 - The app role cannot UPDATE/DELETE (or `SELECT … FOR UPDATE`) journal rows. Concurrency on reversals is handled by the unique `(tenant_id, reverses_entry_id)`.
 - `journal_entries.loan_id` has no FK yet; add it in the migration that creates `loans` (S8).
 - Products: change a live product by `revise` → edit draft → `activate`. Loans must store the product version id and a terms snapshot.
+
+## Borrower and PII conventions
+- National ID numbers are stored only encrypted (`CryptoService.encrypt`, AAD `<tenant>|borrowers.national_id|<id>`) plus a blind index (`CryptoService.blindIndex`, per-tenant HKDF key). Search and dedupe by blind index; never decrypt to compare.
+- Normalise before indexing: `ZimMobile` → E.164, `NationalId` → canonical (`packages/schemas/src/borrowers.ts`). Changing a normaliser breaks existing indexes: that needs a migration that re-indexes.
+- Lists and default reads are masked for everyone. Unmasked data only via an explicit read that calls `audit.logPiiAccess()` in the same transaction (borrower `?reveal=pii`, file `/url`).
+- Consent: check `ConsentsService.hasActiveConsent(tx, borrowerId, purpose)` (exported from the borrowers module) before scoring, bureau pulls or statement analysis. The latest record per purpose decides; rows are never edited except to add a revocation.
+- Files: modules that own files register an existence check with `FilesService.registerOwner`; a file is usable only when `fileUsable()` (uploaded and clean, or `not_scanned` in dev). Production requires S3 + ClamAV.
+- Consent wording in `apps/web/src/app/(app)/borrowers/[id]/page.tsx` is a DRAFT pending legal review; bump `CONSENT_VERSION` whenever the text changes.
 
 ## Auth conventions
 - Routes are authenticated by default; mark exceptions `@Public()`. `@AllowMfaPending()` only for endpoints a not-yet-enrolled privileged user needs.

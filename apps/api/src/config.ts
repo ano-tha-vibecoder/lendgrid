@@ -23,6 +23,22 @@ const Env = z.object({
   TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(1),
   /** `json` writes one redacted JSON object per line (default in production); `pretty` is Nest's console format. */
   LOG_FORMAT: z.enum(['json', 'pretty']).optional(),
+  /** `s3` for any S3-compatible store (required in production); `local` writes under LOCAL_STORAGE_DIR for dev. */
+  FILE_STORAGE: z.enum(['local', 's3']).default('local'),
+  LOCAL_STORAGE_DIR: z.string().default('../../.data/uploads'),
+  S3_BUCKET: z.string().optional(),
+  S3_REGION: z.string().default('af-south-1'),
+  /** Set for MinIO or another S3-compatible endpoint; leave unset for AWS. */
+  S3_ENDPOINT: z.url().optional(),
+  /** Endpoint browsers reach for signed URLs, when it differs from S3_ENDPOINT (e.g. MinIO behind Caddy). */
+  S3_PUBLIC_ENDPOINT: z.url().optional(),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
+  /** clamd host for upload scanning. Required in production. */
+  CLAMAV_HOST: z.string().optional(),
+  CLAMAV_PORT: z.coerce.number().int().positive().default(3310),
+  /** `console` logs messages (dev). No real provider yet: production uses `none`, which refuses to send. */
+  SMS_PROVIDER: z.enum(['console', 'none']).optional(),
 });
 
 export type AppConfig = z.infer<typeof Env> & { cookieSecure: boolean; logFormat: 'json' | 'pretty' };
@@ -40,9 +56,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       config.DATABASE_URL.startsWith('pglite://') && 'DATABASE_URL: pglite:// databases are for local development only',
       !config.REDIS_URL && 'REDIS_URL: required in production (rate limits must be shared across instances)',
       config.WEB_ORIGIN.split(',').some((o) => !o.trim().startsWith('https://')) && 'WEB_ORIGIN: must use https:// in production',
+      config.FILE_STORAGE !== 's3' && 'FILE_STORAGE: must be s3 in production (local disk is not durable or shared)',
+      !config.CLAMAV_HOST && 'CLAMAV_HOST: required in production (uploads must be virus-scanned)',
+      config.SMS_PROVIDER === 'console' && 'SMS_PROVIDER: console would log OTP codes; not allowed in production',
     ].filter(Boolean);
     if (problems.length) throw new Error(`Invalid configuration:\n${problems.map((p) => `  ${p}`).join('\n')}`);
   }
+  if (config.FILE_STORAGE === 's3' && !config.S3_BUCKET) throw new Error('Invalid configuration:\n  S3_BUCKET: required when FILE_STORAGE=s3');
   return { ...config, cookieSecure: production, logFormat: config.LOG_FORMAT ?? (production ? 'json' : 'pretty') };
 }
 

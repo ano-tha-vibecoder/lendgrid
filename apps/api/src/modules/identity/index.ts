@@ -11,6 +11,7 @@ import { TokenService } from './token.service.js';
 
 export { AllowMfaPending, CurrentPrincipal, Public, ReqMeta, RequirePermission } from './decorators.js';
 export { hasPermission, type Principal } from './principal.js';
+export { userNames } from './user-names.js';
 
 @Module({
   imports: [TenancyModule, AuditModule],

@@ -6,14 +6,23 @@ import { newId } from './ids.js';
 import {
   approvalLimits,
   auditLog,
+  borrowerGroups,
+  borrowers,
   branches,
+  businesses,
+  consents,
   creditDecisions,
   decisionSignoffs,
   devices,
+  farms,
+  files,
+  groupMembers,
   journalEntries,
   journalLines,
+  kycChecks,
   ledgerAccounts,
   loanProducts,
+  phoneVerifications,
   scoreRuns,
   roles,
   sessions,
@@ -29,7 +38,7 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   Admin: ['*'],
   'Branch Manager': [
     'role.read', 'borrower.read', 'borrower.write', 'application.read', 'application.approve', 'loan.read', 'report.read',
-    'application.score', 'application.decide', 'application.override.signoff', 'product.read',
+    'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'borrower.view_pii',
   ],
   'Loan Officer': [
     'borrower.read', 'borrower.write', 'application.read', 'application.write', 'loan.read', 'application.score', 'application.decide',
@@ -37,7 +46,7 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   ],
   'Credit Analyst': [
     'borrower.read', 'borrower.view_pii', 'application.read', 'application.approve', 'loan.read',
-    'application.score', 'application.decide', 'application.override.signoff', 'product.read',
+    'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc',
   ],
   Collections: ['borrower.read', 'loan.read', 'collection.write', 'product.read'],
   Finance: ['loan.read', 'loan.disburse.create', 'loan.disburse.approve', 'payment.write', 'report.read', 'product.read', 'ledger.read'],
@@ -126,6 +135,49 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
         aboveCap: false, needsSignoff: true,
       });
       await tx.insert(decisionSignoffs).values({ id: newId(), tenantId: t.id, decisionId, signedBy: managerId, approved: true, note: 'seed' });
+
+      // Borrowers: an individual trader with a business and farm profile, and a solidarity group she belongs to.
+      // No national ID or phone: those need the API's encryption and blind-index keys, which the seed does not have.
+      const traderId = newId();
+      const groupId = newId();
+      await tx.insert(borrowers).values([
+        {
+          id: traderId, tenantId: t.id, branchId: branchIds[0]!, type: 'individual', displayName: 'Tendai Moyo', firstName: 'Tendai',
+          lastName: 'Moyo', nameKey: 'moyo tendai', dateOfBirth: '1988-04-12', gender: 'female', district: 'Harare', province: 'Harare',
+          assignedOfficerId: officerId, createdBy: officerId,
+        },
+        { id: groupId, tenantId: t.id, branchId: branchIds[0]!, type: 'group', displayName: 'Mbare Market Women', createdBy: officerId },
+      ]);
+      await tx.insert(businesses).values({
+        id: newId(), tenantId: t.id, borrowerId: traderId, name: 'Tendai Vegetables', sector: 'retail_food', premises: 'market_stall',
+        registrationStatus: 'council_licence', startedOn: '2019-02-01', employees: 1, currency: 'USD', verifiedDailySalesMinor: 4_500n,
+      });
+      await tx.insert(farms).values({
+        id: newId(), tenantId: t.id, borrowerId: traderId, hectares: '0.50', tenure: 'communal', irrigation: false,
+        crops: [{ crop: 'maize', ha: 0.5, season: '2026/27' }],
+      });
+      await tx.insert(borrowerGroups).values({ borrowerId: groupId, tenantId: t.id, meetingDay: 'thu', meetingLocation: 'Mbare Musika', liability: 'joint' });
+      await tx.insert(groupMembers).values({ tenantId: t.id, groupBorrowerId: groupId, memberBorrowerId: traderId, role: 'chair', joinedOn: '2025-01-01' });
+      const signatureId = newId();
+      await tx.insert(files).values({
+        id: signatureId, tenantId: t.id, ownerType: 'borrower', ownerId: traderId, kind: 'signature', storageKey: `seed/${t.id}/${signatureId}`,
+        mime: 'image/png', sizeBytes: 4, sha256: new Uint8Array(32), status: 'uploaded', scanStatus: 'not_scanned', createdBy: officerId,
+        uploadedAt: new Date(),
+      });
+      await tx.insert(consents).values(
+        (['data_processing', 'statement_analysis'] as const).map((purpose) => ({
+          id: newId(), tenantId: t.id, borrowerId: traderId, purpose, granted: true, textVersion: 'consent-en-2026-10-v1', language: 'en' as const,
+          channel: 'branch' as const, evidenceFileId: signatureId, capturedBy: officerId,
+        })),
+      );
+      await tx.insert(phoneVerifications).values({
+        id: newId(), tenantId: t.id, borrowerId: traderId, phoneBidx: new Uint8Array(32), codeHash: new Uint8Array(32),
+        expiresAt: new Date(Date.now() - 60_000), createdBy: officerId,
+      });
+      await tx.insert(kycChecks).values({
+        id: newId(), tenantId: t.id, borrowerId: traderId, provider: 'manual', checkType: 'document', result: 'review',
+        notes: 'Seed: ID photo awaiting branch check', performedBy: managerId,
+      });
 
       // Products: a live weekly trader loan with a draft repricing, and a monthly SME loan in ZiG.
       const activatedAt = new Date();

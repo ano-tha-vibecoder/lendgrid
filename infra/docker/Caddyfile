@@ -36,3 +36,21 @@
 		}
 	}
 }
+
+# Object storage for presigned uploads/downloads. MinIO checks every request's signature; CORS for the
+# web origin is answered here so the browser can PUT directly.
+files.{$DOMAIN} {
+	@preflight method OPTIONS
+	header {
+		Access-Control-Allow-Origin "https://{$DOMAIN}"
+		Access-Control-Allow-Methods "GET, PUT"
+		Access-Control-Allow-Headers "Content-Type, x-amz-checksum-sha256"
+		Access-Control-Max-Age "600"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+	respond @preflight 204
+	request_body {
+		max_size 21MB
+	}
+	reverse_proxy minio:9000
+}

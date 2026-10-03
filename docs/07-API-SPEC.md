@@ -51,13 +51,15 @@ POST   /borrowers/{id}/kyc                  triggers KYC vendor check (async)
 GET    /borrowers/{id}/timeline             applications, loans, payments, contacts
 POST   /borrowers/{id}/data-requests        DSAR/erasure request
 ```
+Implemented (S3): create, search, get (`?reveal=pii` needs `borrower.view_pii` and is audit-logged; lists are always masked), PATCH (contact fields; a new phone resets verification), `PUT /borrowers/{id}/business | /farm`, `POST /borrowers/{id}/group-members`, consents + revoke, phone verify start/confirm, `POST /borrowers/{id}/kyc` (manual checks; `borrower.kyc`; the onboarding user cannot pass the ID document). A national-ID match returns 409 `DUPLICATE_BORROWER`; phone or name+DOB matches create the borrower flagged `possible_duplicate` and are listed in `possible_duplicates`. Not yet: timeline, data-requests.
 
 ### 2.3 Files and statements
 ```
 POST   /files/presign        {owner_type, owner_id, kind, mime, size, sha256} → {file_id, upload_url, headers}
 POST   /files/{id}/complete
 GET    /files/{id}/url       → short-lived signed download URL (audit logged)
-POST   /statements           {borrower_id, file_id, source_hint} → 202 {statement_id}
+GET    /files/{id}           → status, scan_status, reject_reason
+POST   /statements           {borrower_id, file_id, source_hint} → 202 {statement_id}   (S7)
 GET    /statements/{id}      → status, tamper_flags, features, summary
 ```
 
