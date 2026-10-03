@@ -1,0 +1,10 @@
+# Default gitleaks rules plus a narrow allowlist. Justify every entry.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known false positives"
+paths = [
+  # The list of migration filenames ("0003_decisioning.sql", ...) matches generic-api-key by entropy.
+  '''packages/db/test/migrate\.spec\.ts''',
+]
