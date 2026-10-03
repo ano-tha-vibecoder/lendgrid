@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { eq } from 'drizzle-orm';
+import { CHART_OF_ACCOUNTS } from './chart-of-accounts.js';
 import { newId } from './ids.js';
 import {
   approvalLimits,
@@ -9,6 +10,10 @@ import {
   creditDecisions,
   decisionSignoffs,
   devices,
+  journalEntries,
+  journalLines,
+  ledgerAccounts,
+  loanProducts,
   scoreRuns,
   roles,
   sessions,
@@ -24,16 +29,19 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   Admin: ['*'],
   'Branch Manager': [
     'role.read', 'borrower.read', 'borrower.write', 'application.read', 'application.approve', 'loan.read', 'report.read',
-    'application.score', 'application.decide', 'application.override.signoff',
+    'application.score', 'application.decide', 'application.override.signoff', 'product.read',
   ],
-  'Loan Officer': ['borrower.read', 'borrower.write', 'application.read', 'application.write', 'loan.read', 'application.score', 'application.decide'],
+  'Loan Officer': [
+    'borrower.read', 'borrower.write', 'application.read', 'application.write', 'loan.read', 'application.score', 'application.decide',
+    'product.read',
+  ],
   'Credit Analyst': [
     'borrower.read', 'borrower.view_pii', 'application.read', 'application.approve', 'loan.read',
-    'application.score', 'application.decide', 'application.override.signoff',
+    'application.score', 'application.decide', 'application.override.signoff', 'product.read',
   ],
-  Collections: ['borrower.read', 'loan.read', 'collection.write'],
-  Finance: ['loan.read', 'loan.disburse.create', 'loan.disburse.approve', 'payment.write', 'report.read'],
-  Auditor: ['borrower.read', 'application.read', 'loan.read', 'report.read', 'audit.read'],
+  Collections: ['borrower.read', 'loan.read', 'collection.write', 'product.read'],
+  Finance: ['loan.read', 'loan.disburse.create', 'loan.disburse.approve', 'payment.write', 'report.read', 'product.read', 'ledger.read'],
+  Auditor: ['borrower.read', 'application.read', 'loan.read', 'report.read', 'audit.read', 'product.read', 'ledger.read'],
 };
 
 /** Fixed ids so seeding is idempotent and tests can refer to the demo tenants. */
@@ -118,6 +126,61 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
         aboveCap: false, needsSignoff: true,
       });
       await tx.insert(decisionSignoffs).values({ id: newId(), tenantId: t.id, decisionId, signedBy: managerId, approved: true, note: 'seed' });
+
+      // Products: a live weekly trader loan with a draft repricing, and a monthly SME loan in ZiG.
+      const activatedAt = new Date();
+      const trader = {
+        tenantId: t.id, code: 'TRADER-WK', name: 'Market trader weekly', segment: 'informal_trader' as const, currency: 'USD',
+        borrowerTypes: ['individual', 'business'], minAmountMinor: 5_000n, maxAmountMinor: 100_000n, minTerm: 4, maxTerm: 26,
+        termUnit: 'week' as const, repaymentFrequency: 'weekly' as const, interestMethod: 'flat' as const, interestRateBps: 1_000,
+        interestRatePeriod: 'month' as const,
+        fees: [{ code: 'ARR', type: 'percent' as const, value_bps: 300, timing: 'upfront_deducted' as const }],
+        penalty: { type: 'percent_of_arrears' as const, value_bps: 500, per: 'month' as const, grace_days: 3, cap_bps_of_principal: 10_000 },
+        allocationOrder: ['penalty', 'fee', 'interest', 'principal'], policy: { dsr_cap_bps: 5_000, max_concurrent_loans: 1 },
+        createdBy: adminId,
+      };
+      await tx.insert(loanProducts).values([
+        { ...trader, id: newId(), version: 1, status: 'active', activatedBy: adminId, activatedAt },
+        { ...trader, id: newId(), version: 2, name: 'Market trader weekly (2027 pricing)', interestRateBps: 900 },
+        {
+          id: newId(), tenantId: t.id, code: 'SME-ZWG', version: 1, name: 'SME working capital (ZiG)', segment: 'sme', currency: 'ZWG',
+          borrowerTypes: ['business'], minAmountMinor: 500_000n, maxAmountMinor: 10_000_000n, minTerm: 3, maxTerm: 12, termUnit: 'month',
+          repaymentFrequency: 'monthly', interestMethod: 'declining_equal_installment', interestRateBps: 6_000, interestRatePeriod: 'year',
+          gracePeriods: 1, fees: [{ code: 'ADMIN', type: 'fixed', amount_minor: '50000', timing: 'upfront_added' }],
+          allocationOrder: ['penalty', 'fee', 'interest', 'principal'], createdBy: adminId, status: 'active', activatedBy: adminId, activatedAt,
+        },
+      ]);
+
+      // Chart of accounts in both currencies, an opening-float entry and its reversal.
+      const accountIds = new Map<string, string>();
+      await tx.insert(ledgerAccounts).values(
+        (['USD', 'ZWG'] as const).flatMap((currency) =>
+          CHART_OF_ACCOUNTS.map((a) => {
+            const id = newId();
+            accountIds.set(`${a.code}|${currency}`, id);
+            return { id, tenantId: t.id, code: a.code, currency, type: a.type, name: a.name };
+          }),
+        ),
+      );
+      const usd = (code: string) => accountIds.get(`${code}|USD`)!;
+      const openingId = newId();
+      const reversalId = newId();
+      await tx.insert(journalEntries).values([
+        {
+          id: openingId, tenantId: t.id, entryType: 'ADJUSTMENT', effectiveOn: '2026-01-01', memo: 'Seed: opening float',
+          postedBy: adminId, idempotencyKey: 'seed:opening', fingerprint: 'seed',
+        },
+        {
+          id: reversalId, tenantId: t.id, entryType: 'REVERSAL', effectiveOn: '2026-01-02', reversesEntryId: openingId,
+          memo: 'Seed: reversal', postedBy: adminId, idempotencyKey: 'seed:reversal', fingerprint: 'seed',
+        },
+      ]);
+      await tx.insert(journalLines).values([
+        { tenantId: t.id, entryId: openingId, accountId: usd('DISBURSEMENT_CLEARING:BANK'), currency: 'USD', debitMinor: 1_000_000n },
+        { tenantId: t.id, entryId: openingId, accountId: usd('OWNER_EQUITY'), currency: 'USD', creditMinor: 1_000_000n },
+        { tenantId: t.id, entryId: reversalId, accountId: usd('DISBURSEMENT_CLEARING:BANK'), currency: 'USD', creditMinor: 1_000_000n },
+        { tenantId: t.id, entryId: reversalId, accountId: usd('OWNER_EQUITY'), currency: 'USD', debitMinor: 1_000_000n },
+      ]);
     });
   }
 }

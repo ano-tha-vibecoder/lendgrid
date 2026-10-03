@@ -67,6 +67,17 @@ GET    /products             POST /products (draft)     GET /products/{id}
 PATCH  /products/{id}        (draft only)
 POST   /products/{id}/activate                          (creates immutable version)
 POST   /products/{id}/simulate  {amount, term, disbursement_date} → schedule, total cost, APR
+POST   /products/{id}/revise    new draft version from this one (one draft per code)
+POST   /products/{id}/retire    live version only
+```
+GET/POST/PATCH on a product return `ETag: W/"<id>:<revision>"`; PATCH requires a matching `If-Match` (428 without, 412 if stale). Amounts are string decimals in the product currency.
+
+### 2.4a Ledger (read-only; postings come from domain services)
+```
+GET    /ledger/accounts?currency=
+GET    /ledger/trial-balance?currency=USD|ZWG&as_of=YYYY-MM-DD
+GET    /ledger/entries?loan_id=&limit=
+GET    /ledger/entries/{id}
 ```
 
 ### 2.5 Applications and decisioning

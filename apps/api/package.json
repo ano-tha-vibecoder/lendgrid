@@ -16,6 +16,8 @@
   "dependencies": {
     "@electric-sql/pglite": "^0.3.0",
     "@lendgrid/db": "workspace:*",
+    "@lendgrid/loan-engine": "workspace:*",
+    "@lendgrid/money": "workspace:*",
     "@lendgrid/schemas": "workspace:*",
     "@lendgrid/scoring": "workspace:*",
     "@nestjs/common": "^11.1.0",
@@ -39,6 +41,7 @@
     "@types/cookie-parser": "^1.4.8",
     "@types/express": "^5.0.0",
     "@types/supertest": "^6.0.3",
+    "fast-check": "^4.1.0",
     "supertest": "^7.1.0",
     "unplugin-swc": "^1.5.0"
   }
