@@ -1,0 +1,101 @@
+# Single-host stack for staging and the first pilot (docs/runbooks/deploy.md).
+# With a managed database (RDS etc.), drop `postgres` and `backup`, and point the URLs in .env.production at it.
+#   docker compose -f infra/docker/docker-compose.prod.yml --env-file infra/docker/.env.production up -d
+name: lendgrid
+services:
+  caddy:
+    image: caddy:2.10
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api: { condition: service_healthy }
+      web: { condition: service_started }
+
+  web:
+    image: ${WEB_IMAGE:?set WEB_IMAGE}
+    restart: unless-stopped
+
+  api:
+    image: ${API_IMAGE:?set API_IMAGE}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://lendgrid_app:${APP_DB_PASSWORD:?}@postgres:5432/lendgrid
+      REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379
+      JWT_SECRET: ${JWT_SECRET:?}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?}
+      WEB_ORIGIN: https://${DOMAIN}
+      TRUST_PROXY: 1
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/v1/health/ready"]
+      interval: 15s
+      timeout: 3s
+      start_period: 20s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  # Runs pending migrations as the schema owner, then exits. The API starts only if it succeeds.
+  migrate:
+    image: ${API_IMAGE:?set API_IMAGE}
+    command: ["node", "node_modules/@lendgrid/db/dist/cli/migrate.js"]
+    environment:
+      MIGRATION_DATABASE_URL: postgres://lendgrid_owner:${OWNER_DB_PASSWORD:?}@postgres:5432/lendgrid
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lendgrid_owner
+      POSTGRES_PASSWORD: ${OWNER_DB_PASSWORD:?}
+      POSTGRES_DB: lendgrid
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init.prod.sh:/docker-entrypoint-initdb.d/00-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lendgrid_owner -d lendgrid"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?}"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+
+  # Nightly logical backup kept on the host for 14 days. Copy /backups off the host as well
+  # (docs/runbooks/backup-restore.md); a backup on the same disk is not a backup.
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${OWNER_DB_PASSWORD:?}
+    volumes:
+      - ./pg-backup.sh:/usr/local/bin/pg-backup.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    entrypoint: ["sh", "/usr/local/bin/pg-backup.sh"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redisdata:
+  caddy_data:
+  caddy_config:

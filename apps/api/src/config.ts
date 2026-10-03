@@ -17,9 +17,15 @@ const Env = z.object({
     .default('http://localhost:3000')
     .refine((v) => v.split(',').every((o) => URL.canParse(o.trim())), 'WEB_ORIGIN must be one or more URLs separated by commas'),
   SEED_PASSWORD: z.string().default('lendgrid-dev-only'),
+  /** redis://… for rate limits shared across API instances (and BullMQ later). Required in production. */
+  REDIS_URL: z.url().optional(),
+  /** Reverse-proxy hops in front of the API, so req.ip is the client (Caddy → API is 1). */
+  TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(1),
+  /** `json` writes one redacted JSON object per line (default in production); `pretty` is Nest's console format. */
+  LOG_FORMAT: z.enum(['json', 'pretty']).optional(),
 });
 
-export type AppConfig = z.infer<typeof Env> & { cookieSecure: boolean };
+export type AppConfig = z.infer<typeof Env> & { cookieSecure: boolean; logFormat: 'json' | 'pretty' };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = Env.safeParse(env);
@@ -28,10 +34,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`Invalid configuration:\n${issues}`);
   }
   const config = parsed.data;
-  if (config.NODE_ENV === 'production' && config.DATABASE_URL.startsWith('pglite://')) {
-    throw new Error('pglite:// databases are for local development only');
+  const production = config.NODE_ENV === 'production';
+  if (production) {
+    const problems = [
+      config.DATABASE_URL.startsWith('pglite://') && 'DATABASE_URL: pglite:// databases are for local development only',
+      !config.REDIS_URL && 'REDIS_URL: required in production (rate limits must be shared across instances)',
+      config.WEB_ORIGIN.split(',').some((o) => !o.trim().startsWith('https://')) && 'WEB_ORIGIN: must use https:// in production',
+    ].filter(Boolean);
+    if (problems.length) throw new Error(`Invalid configuration:\n${problems.map((p) => `  ${p}`).join('\n')}`);
   }
-  return { ...config, cookieSecure: config.NODE_ENV === 'production' };
+  return { ...config, cookieSecure: production, logFormat: config.LOG_FORMAT ?? (production ? 'json' : 'pretty') };
 }
 
 export const APP_CONFIG = Symbol('APP_CONFIG');

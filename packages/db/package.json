@@ -16,7 +16,7 @@
     "seed": "tsc -p tsconfig.build.json && node dist/cli/seed.js"
   },
   "dependencies": {
-    "drizzle-orm": "^0.44.0",
+    "drizzle-orm": "^0.45.2",
     "postgres": "^3.4.0",
     "uuidv7": "^1.0.2",
     "@node-rs/argon2": "^2.0.2"

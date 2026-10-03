@@ -59,11 +59,18 @@ cd services/scoring && uv run pytest
 - Scorecard settings are versioned JSON in `packages/scoring/src/scorecards`. A new version is a new file; never edit a version that has decisions against it, or replays will differ.
 - The server recomputes override, above-cap and needs-sign-off from the stored score run; never trust those from a client.
 
+## Operations conventions
+- Deploy, backup/restore and incident runbooks are in `docs/runbooks/`; images and the single-host stack are in `infra/docker/`. Update them when behaviour changes.
+- Logging: use Nest `Logger`. In production every line is JSON and goes through `redact()` (`apps/api/src/common/logging.ts`); still never log request bodies, query strings or PII on purpose. Add a case to `logging.spec.ts` for any new PII format (e.g. account numbers per provider).
+- `/v1/health` is liveness (no dependencies); `/v1/health/ready` checks Postgres and Redis.
+- Web CSP is per-request with a nonce (`apps/web/src/middleware.ts`), so pages render dynamically. Never add inline `<script>` without the nonce; third-party script origins must be added to the policy deliberately.
+- Workspace packages the API imports need `"files": ["dist"]` (or more) in package.json, or `pnpm deploy` leaves them out of the image.
+
 ## Auth conventions
 - Routes are authenticated by default; mark exceptions `@Public()`. `@AllowMfaPending()` only for endpoints a not-yet-enrolled privileged user needs.
 - Login resolves the tenant through `tenant_directory` (the one table readable without tenant context; see `PLATFORM_TABLES` in the RLS test).
 - Access JWT 15 min (memory only in the web app). Refresh token `<tenant>.<session>.<secret>`: httpOnly SameSite=Strict cookie on `/v1/auth` for web, response body for `X-Client: field`.
-- Rate limiter is in-memory: replace with Redis before running more than one API instance.
+- Rate limits use Redis when `REDIS_URL` is set (required in production) and fall back to in-memory for dev/tests. Call `await limiter.hit(...)`.
 - Not built yet: password reset, user invite/management, OpenAPI generation, shadcn/ui (web uses plain Tailwind for now), React Query.
 
 ## Loan-engine conventions to confirm with design partners

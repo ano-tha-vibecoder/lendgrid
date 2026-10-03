@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Plus_Jakarta_Sans } from 'next/font/google';
+import { headers } from 'next/headers';
 import { Providers } from '@/components/providers';
 import './globals.css';
 
@@ -12,7 +13,10 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { themeColor: '#0b3327' };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // Reading request headers renders every page per request, which lets Next stamp the CSP nonce
+  // from src/middleware.ts onto its scripts. Statically prerendered pages would be blocked by the policy.
+  await headers();
   return (
     <html lang="en" className={jakarta.variable}>
       <body className="min-h-dvh font-sans">

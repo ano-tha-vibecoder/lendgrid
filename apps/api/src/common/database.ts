@@ -4,9 +4,13 @@ import { connect, pgliteMigrationTarget, runMigrations, schema, seedDemoTenants,
 import type { AppConfig } from '../config.js';
 
 export const DB = Symbol('DB');
+/** The Database handle itself, for readiness checks. App code uses DB + withTenant. */
+export const DATABASE = Symbol('DATABASE');
 
 export interface Database {
   db: Db;
+  /** Readiness probe: one round trip, no tenant data touched. */
+  ping(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -19,7 +23,13 @@ export async function openDatabase(config: AppConfig): Promise<Database> {
   const url = config.DATABASE_URL;
   if (!url.startsWith('pglite://')) {
     const { db, sql } = connect(url);
-    return { db, close: () => sql.end() };
+    return {
+      db,
+      ping: async () => {
+        await sql`select 1`;
+      },
+      close: () => sql.end(),
+    };
   }
 
   const logger = new Logger('Database');
@@ -36,5 +46,11 @@ export async function openDatabase(config: AppConfig): Promise<Database> {
   await seedDemoTenants(db, config.SEED_PASSWORD);
   await pg.exec('SET ROLE lendgrid_app');
   logger.log(`In-process Postgres (PGlite) at ${location}; demo organisations "harare" and "byo"`);
-  return { db, close: () => pg.close() };
+  return {
+    db,
+    ping: async () => {
+      await pg.query('select 1');
+    },
+    close: () => pg.close(),
+  };
 }

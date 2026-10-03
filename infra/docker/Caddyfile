@@ -1,0 +1,38 @@
+# TLS termination (automatic Let's Encrypt certificates) and routing for one host.
+# /v1 goes straight to the API, so the API sees exactly one proxy hop (TRUST_PROXY=1) and the
+# refresh cookie stays first-party. Everything else is the back-office web app.
+{$DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 2MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	handle /v1/* {
+		reverse_proxy api:4000 {
+			header_up X-Request-Id {http.request.uuid}
+		}
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+
+	log {
+		output stdout
+		# Query strings can carry PII and headers carry credentials: log the path only.
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "\?.*$" "?[redacted]"
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				resp_headers>Set-Cookie delete
+			}
+		}
+	}
+}
