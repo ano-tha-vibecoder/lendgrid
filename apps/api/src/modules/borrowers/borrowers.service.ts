@@ -1,13 +1,13 @@
 import { randomInt } from 'node:crypto';
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
-import { and, desc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm';
 import {
   borrowerGroups, borrowers, businesses, farms, groupMembers, kycChecks, newId, phoneVerifications, withTenant, type Db, type Tx,
 } from '@lendgrid/db';
 import { money, parse, toDecimalString } from '@lendgrid/money';
 import type {
   BorrowerCreatedDto, BorrowerCreateRequest, BorrowerDto, BorrowerPatchRequest, BorrowerSearchQuery, BorrowerSummaryDto, BusinessProfile,
-  ConsentCaptureRequest, DuplicateMatchDto, FarmProfile, GroupMemberRequest, KycCheckRequest,
+  ConsentCaptureRequest, DuplicateMatchDto, FarmProfile, GroupMemberRequest, KycCheckRequest, PulledBorrowerDto,
 } from '@lendgrid/schemas';
 import { AppError } from '../../common/app-error.js';
 import { CryptoService } from '../../common/crypto.service.js';
@@ -44,8 +44,12 @@ export class BorrowersService implements OnModuleInit {
     this.files.registerOwner('borrower', async (tx, id) => (await tx.select({ id: borrowers.id }).from(borrowers).where(eq(borrowers.id, id))).length === 1);
   }
 
-  async create(p: Principal, body: BorrowerCreateRequest, meta: RequestMeta): Promise<BorrowerCreatedDto> {
-    const id = newId();
+  /**
+   * `opts.id`: a client-generated id (field app). Re-sending the same create returns the borrower already
+   * created under that id (`replayed`), so an offline mutation can be pushed any number of times.
+   */
+  async create(p: Principal, body: BorrowerCreateRequest, meta: RequestMeta, opts: { id?: string } = {}): Promise<BorrowerCreatedDto & { replayed?: boolean }> {
+    const id = opts.id ?? newId();
     const phoneBidx = body.phone ? this.crypto.blindIndex(p.tenantId, 'phone', body.phone) : null;
     const individual = body.type === 'individual' ? body : null;
     const nationalId = individual?.national_id ?? null;
@@ -55,6 +59,11 @@ export class BorrowersService implements OnModuleInit {
       body.type === 'individual' ? `${body.first_name} ${body.last_name}` : body.type === 'business' ? body.business_name : body.group_name;
 
     const possible = await withTenant(this.db, p.tenantId, async (tx) => {
+      if (opts.id) {
+        const [existing] = await tx.select({ createdBy: borrowers.createdBy }).from(borrowers).where(eq(borrowers.id, opts.id));
+        if (existing && existing.createdBy === p.userId) return 'replayed' as const;
+        if (existing) throw new AppError(409, 'VALIDATION_FAILED', 'This id is already used by another record');
+      }
       const matches = await this.findDuplicates(tx, { idBidx, phoneBidx, nameKey: key, dob: individual?.date_of_birth ?? null });
       const blocking = matches.filter((m) => m.matched_on.includes('national_id'));
       if (blocking.length) {
@@ -88,7 +97,21 @@ export class BorrowersService implements OnModuleInit {
       }
       throw err;
     });
+    if (possible === 'replayed') return { borrower: await this.get(p, id, false, meta), possible_duplicates: [], replayed: true };
     return { borrower: await this.get(p, id, false, meta), possible_duplicates: possible };
+  }
+
+  /** Field-app pull: borrowers assigned to this officer with change_seq after the cursor, oldest change first. */
+  async pullAssigned(p: Principal, afterSeq: bigint, limit: number): Promise<PulledBorrowerDto[]> {
+    const rows = await withTenant(this.db, p.tenantId, (tx) =>
+      tx
+        .select()
+        .from(borrowers)
+        .where(and(eq(borrowers.assignedOfficerId, p.userId), gt(borrowers.changeSeq, afterSeq)))
+        .orderBy(asc(borrowers.changeSeq))
+        .limit(limit),
+    );
+    return rows.map((r) => ({ ...this.summary(r, false), change_seq: String(r.changeSeq) }));
   }
 
   async search(p: Principal, q: BorrowerSearchQuery): Promise<BorrowerSummaryDto[]> {
@@ -180,10 +203,10 @@ export class BorrowersService implements OnModuleInit {
     return this.get(p, groupId, false, meta);
   }
 
-  async captureConsent(p: Principal, id: string, body: ConsentCaptureRequest, meta: RequestMeta): Promise<BorrowerDto> {
+  async captureConsent(p: Principal, id: string, body: ConsentCaptureRequest, meta: RequestMeta, consentId?: string): Promise<BorrowerDto> {
     await withTenant(this.db, p.tenantId, async (tx) => {
       await this.load(tx, id);
-      await this.consents.capture(tx, p, id, body, meta);
+      await this.consents.capture(tx, p, id, body, meta, consentId);
     });
     return this.get(p, id, false, meta);
   }

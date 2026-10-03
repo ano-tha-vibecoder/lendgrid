@@ -37,6 +37,7 @@
   },
   "devDependencies": {
     "@lendgrid/config": "workspace:*",
+    "@lendgrid/sync-client": "workspace:*",
     "@nestjs/cli": "^11.0.0",
     "@nestjs/testing": "^11.1.0",
     "@swc/core": "^1.11.0",
@@ -45,6 +46,7 @@
     "@types/supertest": "^6.0.3",
     "fast-check": "^4.1.0",
     "supertest": "^7.1.0",
-    "unplugin-swc": "^1.5.0"
+    "unplugin-swc": "^1.5.0",
+    "uuidv7": "^1.0.2"
   }
 }
