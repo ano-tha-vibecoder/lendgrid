@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const VERSION = 1;
 
@@ -23,6 +23,35 @@ export class CryptoService {
     const ct = Buffer.concat([cipher.update(plaintext), cipher.final()]);
     return Buffer.concat([Buffer.from([VERSION]), iv, cipher.getAuthTag(), ct]);
   }
+
+  /**
+   * Blind index: HMAC-SHA256 of a normalised value under a per-tenant key, so equal values can be found
+   * without decrypting, and the same ID number in two tenants gives unrelated indexes.
+   * The key is an HKDF subkey of the data key (info `lendgrid:bidx:v1`), never the encryption key itself.
+   */
+  blindIndex(tenantId: string, purpose: 'national_id' | 'phone' | 'otp', value: string): Buffer {
+    return createHmac('sha256', this.tenantSubkey(tenantId, 'lendgrid:bidx:v1')).update(`${purpose}\0${value}`).digest();
+  }
+
+  /** Constant-time comparison for MACs and hashes. */
+  static equal(a: Uint8Array, b: Uint8Array): boolean {
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  /** HMAC for short-lived signed tokens (local upload/download URLs). */
+  sign(purpose: string, payload: string): string {
+    return createHmac('sha256', this.tenantSubkey('platform', `lendgrid:token:v1:${purpose}`)).update(payload).digest('base64url');
+  }
+
+  private tenantSubkey(salt: string, info: string): Buffer {
+    const cached = this.subkeys.get(`${salt}|${info}`);
+    if (cached) return cached;
+    const key = Buffer.from(hkdfSync('sha256', this.key, salt, info, 32));
+    this.subkeys.set(`${salt}|${info}`, key);
+    return key;
+  }
+
+  private readonly subkeys = new Map<string, Buffer>();
 
   decrypt(payload: Uint8Array, aad: string): Buffer {
     const buf = Buffer.from(payload);

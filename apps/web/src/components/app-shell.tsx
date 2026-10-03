@@ -31,6 +31,7 @@ export function useSession(): Session {
 
 const NAV = [
   { href: '/dashboard', label: 'Overview', permission: null },
+  { href: '/borrowers', label: 'Borrowers', permission: 'borrower.read' },
   { href: '/products', label: 'Products', permission: 'product.read' },
   { href: '/ledger', label: 'Ledger', permission: 'ledger.read' },
 ] as const;

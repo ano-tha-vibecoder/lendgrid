@@ -17,8 +17,12 @@ export function formatBps(bps: number): string {
 
 export const formatRate = (bps: number, period: 'month' | 'year') => `${formatBps(bps)} per ${period}`;
 
+/** Business dates (YYYY-MM-DD) as-is; timestamps in Africa/Harare, so "today" matches the lender's calendar. */
 export function formatDate(iso: string): string {
-  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  if (iso.length > 10) {
+    return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Harare' });
+  }
+  const [y, m, d] = iso.split('-').map(Number);
   return new Date(Date.UTC(y!, m! - 1, d!)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
