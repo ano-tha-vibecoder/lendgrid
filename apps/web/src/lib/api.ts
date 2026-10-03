@@ -20,10 +20,13 @@ interface RequestOptions {
   body?: unknown;
   token?: string | null;
   signal?: AbortSignal;
+  headers?: Record<string, string>;
+  /** Sees the raw response (e.g. to read an ETag) before the body is parsed. */
+  onResponse?: (res: Response) => void;
 }
 
 /** Calls the API through the same-origin /v1 proxy (see next.config.ts). */
-export async function api<T>(path: string, { method = 'GET', body, token, signal }: RequestOptions = {}): Promise<T> {
+export async function api<T>(path: string, { method = 'GET', body, token, signal, headers, onResponse }: RequestOptions = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/v1${path}`, {
@@ -33,6 +36,7 @@ export async function api<T>(path: string, { method = 'GET', body, token, signal
         Accept: 'application/json, application/problem+json',
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       ...(signal ? { signal } : {}),
@@ -45,6 +49,7 @@ export async function api<T>(path: string, { method = 'GET', body, token, signal
     );
   }
 
+  onResponse?.(res);
   if (res.status === 204) return undefined as T;
   const data: unknown = await res.json().catch(() => null);
   if (!res.ok) {

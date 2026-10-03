@@ -53,6 +53,7 @@ cd services/scoring && uv run pytest
 4. [done] Schema for §1 (tenancy/identity) + RLS helper + `pnpm test:rls`.
 5. [done] Auth in `apps/api/src/modules/identity`: login (org slug + email + password), lockout, refresh rotation with reuse detection, mandatory TOTP for Admin/Finance/Credit Analyst, global `AuthGuard` + `@RequirePermission`. Web login flow in `apps/web`.
 6. [done] Decisioning: `packages/scoring` (Phase A expert scorecard, ported from LendGrid-demo; `test/parity.spec.ts` pins identical results), migration `0003_decisioning.sql` (score_runs with AES-GCM-encrypted inputs, append-only credit_decisions and decision_signoffs, maker-checker trigger), `apps/api/src/modules/decisioning` (`POST /score-runs`, `GET /score-runs/:id/replay`, `POST /decisions`, `GET /decisions`, `POST /decisions/:id/signoff`). Scoring still runs in TypeScript; the Python service is for statement PDFs and later models.
+7. [done] Products + ledger (S2): migration `0004_products_ledger.sql` (versioned `loan_products` frozen once active by trigger; `ledger_accounts`, `journal_entries`, `journal_lines` append-only with a deferred balance trigger), `apps/api/src/modules/products` (`/products` CRUD on drafts with If-Match, `activate`, `revise`, `retire`, `simulate`), `apps/api/src/modules/ledger` (`LedgerService.post/reverse/ensureChart`, read-only `/ledger/*`), web pages `/products`, `/products/[id]`, `/ledger`. Partner-schedule fixtures still missing, so "matches partner contracts" is unverified.
 
 ## Scoring conventions
 - `packages/scoring` and `LendGrid-demo/src/lib/{scorecard,scoring,statement,counterfactual}.ts` must stay identical in behaviour. Change both, and keep both parity tests green.
@@ -65,6 +66,13 @@ cd services/scoring && uv run pytest
 - `/v1/health` is liveness (no dependencies); `/v1/health/ready` checks Postgres and Redis.
 - Web CSP is per-request with a nonce (`apps/web/src/middleware.ts`), so pages render dynamically. Never add inline `<script>` without the nonce; third-party script origins must be added to the policy deliberately.
 - Workspace packages the API imports need `"files": ["dist"]` (or more) in package.json, or `pnpm deploy` leaves them out of the image.
+
+## Products and ledger conventions
+- Post journal entries only through `LedgerService.post(tx, …)` from the module that owns the state change, in the same transaction. Account codes come from `CHART_OF_ACCOUNTS` (`packages/db/src/chart-of-accounts.ts`); add codes there, never ad hoc.
+- Idempotency keys for postings must be derived from the source (e.g. `disbursement:<id>`, `payment:<provider-ref>`), so a retried job re-finds its entry instead of double-posting.
+- The app role cannot UPDATE/DELETE (or `SELECT … FOR UPDATE`) journal rows. Concurrency on reversals is handled by the unique `(tenant_id, reverses_entry_id)`.
+- `journal_entries.loan_id` has no FK yet; add it in the migration that creates `loans` (S8).
+- Products: change a live product by `revise` → edit draft → `activate`. Loans must store the product version id and a terms snapshot.
 
 ## Auth conventions
 - Routes are authenticated by default; mark exceptions `@Public()`. `@AllowMfaPending()` only for endpoints a not-yet-enrolled privileged user needs.
