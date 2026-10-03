@@ -6,7 +6,7 @@ RUN npm install -g pnpm@9.15.9
 WORKDIR /repo
 COPY . .
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
-    pnpm install --frozen-lockfile
+    pnpm install --frozen-lockfile --filter . --filter @lendgrid/web...
 # Rewrites are fixed at build time. In production Caddy sends /v1 to the API directly, so this only
 # matters when the web container is used without the proxy.
 ARG API_ORIGIN=http://api:4000

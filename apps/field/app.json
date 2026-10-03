@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "LendGrid Field",
+    "slug": "lendgrid-field",
+    "version": "0.1.0",
+    "scheme": "lendgrid-field",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "android": {
+      "package": "zw.co.lendgrid.field",
+      "permissions": ["CAMERA", "ACCESS_FINE_LOCATION"]
+    },
+    "ios": {
+      "bundleIdentifier": "zw.co.lendgrid.field"
+    },
+    "plugins": [
+      "expo-router",
+      ["expo-sqlite", { "useSQLCipher": true }],
+      "expo-secure-store",
+      "expo-status-bar",
+      ["expo-location", { "locationWhenInUsePermission": "LendGrid records where a borrower's business is, so field visits can find it again." }],
+      ["expo-image-picker", { "cameraPermission": "LendGrid photographs ID documents and business premises for loan applications." }]
+    ],
+    "extra": {
+      "apiUrl": "http://10.0.2.2:3000"
+    }
+  }
+}

@@ -116,6 +116,9 @@ export const devices = pgTable('devices', {
   appVersion: text('app_version'),
   lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
   wipeRequested: boolean('wipe_requested').notNull().default(false),
+  name: text('name'),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  wipeConfirmedAt: timestamp('wipe_confirmed_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
 

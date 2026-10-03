@@ -33,6 +33,10 @@ jobs:
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
+      - name: Field app bundles (Metro, Android, no device needed)
+        run: pnpm --filter @lendgrid/field exec expo export --platform android --output-dir /tmp/field-export
+        env:
+          CI: '1'
 
   # Migrations and the built API against a real Postgres 16 + Redis, connected as lendgrid_app (RLS on).
   integration:

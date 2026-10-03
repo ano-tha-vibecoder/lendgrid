@@ -25,6 +25,7 @@ pnpm test                                                      # all TS tests
 pnpm test:rls                                                  # tenant isolation suite (PGlite in-process; no Docker needed)
 pnpm --filter @lendgrid/api build && node apps/api/scripts/loadtest.mjs   # decisioning load test → docs/loadtest-results.md
 cd services/scoring && uv run pytest
+cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android   # field app dev build (see apps/field/README.md)
 ```
 
 ## Non-negotiable rules
@@ -47,7 +48,7 @@ cd services/scoring && uv run pytest
 - Keep PRs small; update docs when behaviour changes.
 
 ## First tasks (Sprint 0/1)
-1. [partial] Scaffold the monorepo per `docs/03-ARCHITECTURE.md` §3: `apps/api`, `apps/web` and the packages exist; `apps/field`, `services/scoring` and the BullMQ worker do not yet.
+1. [partial] Scaffold the monorepo per `docs/03-ARCHITECTURE.md` §3: `apps/api`, `apps/web`, `apps/field` and the packages exist; `services/scoring` and the BullMQ worker do not yet.
 2. [done] `packages/money` (Money type, parse/format, allocate-by-ratio with remainder handling).
 3. [done] `packages/loan-engine`: `generateSchedule`, `computeAPR`, `allocatePayment`. Partner fixtures go in `docs/fixtures/partner-schedules/` (format in its README); none exist yet.
 4. [done] Schema for §1 (tenancy/identity) + RLS helper + `pnpm test:rls`.
@@ -55,6 +56,7 @@ cd services/scoring && uv run pytest
 6. [done] Decisioning: `packages/scoring` (Phase A expert scorecard, ported from LendGrid-demo; `test/parity.spec.ts` pins identical results), migration `0003_decisioning.sql` (score_runs with AES-GCM-encrypted inputs, append-only credit_decisions and decision_signoffs, maker-checker trigger), `apps/api/src/modules/decisioning` (`POST /score-runs`, `GET /score-runs/:id/replay`, `POST /decisions`, `GET /decisions`, `POST /decisions/:id/signoff`). Scoring still runs in TypeScript; the Python service is for statement PDFs and later models.
 7. [done] Products + ledger (S2): migration `0004_products_ledger.sql` (versioned `loan_products` frozen once active by trigger; `ledger_accounts`, `journal_entries`, `journal_lines` append-only with a deferred balance trigger), `apps/api/src/modules/products` (`/products` CRUD on drafts with If-Match, `activate`, `revise`, `retire`, `simulate`), `apps/api/src/modules/ledger` (`LedgerService.post/reverse/ensureChart`, read-only `/ledger/*`), web pages `/products`, `/products/[id]`, `/ledger`. Partner-schedule fixtures still missing, so "matches partner contracts" is unverified.
 8. [done] Borrowers, KYC, consent and files (S3): migration `0005_borrowers_kyc.sql` (borrowers with AES-GCM national ID + HMAC blind indexes, businesses, farms, groups, append-only consents with revoke-only grant, files, phone OTP challenges, KYC checks), `apps/api/src/modules/borrowers` (create with duplicate detection, search, masked reads + audited `?reveal=pii`, consent capture/revoke, phone OTP, manual KYC with maker ≠ checker), `apps/api/src/modules/files` (presign → PUT → complete with size/SHA-256/magic-byte checks and ClamAV scan; S3 or local disk), web `/borrowers`, `/borrowers/new`, `/borrowers/[id]`. No real SMS provider or KYC vendor yet.
+9. [done] Field app + offline sync (S4): migration `0006_field_sync.sql` (device revoke/wipe columns, `sync_mutations` idempotency ledger), `/devices` (register, list, wipe, revoke, wipe-confirm) in identity, `apps/api/src/modules/sync` (`POST /sync/push`, `GET /sync/pull`), `packages/sync-client` (outbox engine, memory store, fetch transport), `apps/field` (Expo SDK 57: login, encrypted SQLite outbox, offline borrower + consent + GPS + photo capture, auto-sync), web `/devices`. Offline applications come with S5. Not yet run on a physical phone.
 
 ## Scoring conventions
 - `packages/scoring` and `LendGrid-demo/src/lib/{scorecard,scoring,statement,counterfactual}.ts` must stay identical in behaviour. Change both, and keep both parity tests green.
@@ -82,6 +84,13 @@ cd services/scoring && uv run pytest
 - Consent: check `ConsentsService.hasActiveConsent(tx, borrowerId, purpose)` (exported from the borrowers module) before scoring, bureau pulls or statement analysis. The latest record per purpose decides; rows are never edited except to add a revocation.
 - Files: modules that own files register an existence check with `FilesService.registerOwner`; a file is usable only when `fileUsable()` (uploaded and clean, or `not_scanned` in dev). Production requires S3 + ClamAV.
 - Consent wording in `apps/web/src/app/(app)/borrowers/[id]/page.tsx` is a DRAFT pending legal review; bump `CONSENT_VERSION` whenever the text changes.
+
+## Field sync conventions
+- Offline mutation types and payloads are defined once in `MutationPayloads` (`packages/schemas/src/sync.ts`); `SyncService.apply` maps each to the owning module's public service. Never accept money operations offline.
+- Every create carries a client UUIDv7 and the service treats a replay of the same id by the same user as success, so a mutation is safe to apply twice (the `sync_mutations` ledger is the fast path, not the only guard).
+- Transient failures (`RETRYABLE` in sync.service.ts) return `retry` and are not recorded; anything else is final and recorded without the payload (it may hold PII).
+- Pull returns only masked data, scoped to the officer's assigned borrowers. Revoking a device revokes its sessions; a wipe request blocks pushes and tells the next pull to erase the phone.
+- Keep `packages/sync-client` free of React Native imports so it stays testable in Node; device specifics live in `apps/field/src/lib`.
 
 ## Auth conventions
 - Routes are authenticated by default; mark exceptions `@Public()`. `@AllowMfaPending()` only for endpoints a not-yet-enrolled privileged user needs.

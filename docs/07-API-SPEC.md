@@ -155,6 +155,8 @@ GET    /sync/pull?cursor=&scopes=products,assigned_borrowers,assigned_loans,work
 ```
 Mutation types (v1): `borrower.create`, `borrower.update_draft`, `business.upsert`, `farm.upsert`, `consent.capture`, `application.create`, `application.update_draft`, `application.submit`, `collection_action.create`, `ptp.create`, `visit.create`.
 
+Implemented (S4): `borrower.create`, `business.upsert`, `farm.upsert`, `consent.capture`; others return `rejected` / `UNSUPPORTED_MUTATION`. Result status is `applied | duplicate | rejected | retry` (retry = transient, push again). Pull takes `device_id` and an opaque `cursor`; `changes.products` is null when unchanged; `has_more` pages borrower changes. Devices: `POST /devices/register`, `GET /devices`, `POST /devices/{id}/wipe | /revoke` (`device.manage`), `POST /devices/{id}/wipe-confirm` (the device itself).
+
 ### 2.11 Inbound provider webhooks (public, signature-verified)
 ```
 POST   /webhooks/paynow/{tenant_channel_id}      Paynow result URL (verify hash; then poll status URL)

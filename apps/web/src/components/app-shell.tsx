@@ -34,6 +34,7 @@ const NAV = [
   { href: '/borrowers', label: 'Borrowers', permission: 'borrower.read' },
   { href: '/products', label: 'Products', permission: 'product.read' },
   { href: '/ledger', label: 'Ledger', permission: 'ledger.read' },
+  { href: '/devices', label: 'Devices', permission: 'device.manage' },
 ] as const;
 
 /** Signed-in layout: loads the current user, renders navigation filtered by permission, and provides `useSession`. */

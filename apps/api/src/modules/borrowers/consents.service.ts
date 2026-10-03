@@ -33,9 +33,15 @@ export class ConsentsService {
     return !!latest && latest.granted && latest.revokedAt === null;
   }
 
-  async capture(tx: Tx, p: Principal, borrowerId: string, body: ConsentCaptureRequest, meta: RequestMeta): Promise<string> {
+  /** `clientId` (field app): re-sending the same capture is a no-op that returns the original record. */
+  async capture(tx: Tx, p: Principal, borrowerId: string, body: ConsentCaptureRequest, meta: RequestMeta, clientId?: string): Promise<string> {
+    if (clientId) {
+      const [existing] = await tx.select({ borrowerId: consents.borrowerId }).from(consents).where(eq(consents.id, clientId));
+      if (existing?.borrowerId === borrowerId) return clientId;
+      if (existing) throw new AppError(409, 'VALIDATION_FAILED', 'This id is already used by another record');
+    }
     if (body.evidence_file_id) await this.files.assertUsableFor(tx, body.evidence_file_id, 'borrower', borrowerId);
-    const id = newId();
+    const id = clientId ?? newId();
     await tx.insert(consents).values({
       id, tenantId: p.tenantId, borrowerId, purpose: body.purpose, granted: body.granted, textVersion: body.text_version, language: body.language,
       channel: body.channel, evidenceFileId: body.evidence_file_id, capturedBy: p.userId,

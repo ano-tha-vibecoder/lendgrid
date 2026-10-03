@@ -24,6 +24,7 @@ import {
   loanProducts,
   phoneVerifications,
   scoreRuns,
+  syncMutations,
   roles,
   sessions,
   tenantDirectory,
@@ -38,7 +39,7 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   Admin: ['*'],
   'Branch Manager': [
     'role.read', 'borrower.read', 'borrower.write', 'application.read', 'application.approve', 'loan.read', 'report.read',
-    'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'borrower.view_pii',
+    'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'borrower.view_pii', 'device.manage',
   ],
   'Loan Officer': [
     'borrower.read', 'borrower.write', 'application.read', 'application.write', 'loan.read', 'application.score', 'application.decide',
@@ -109,7 +110,7 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
       ]);
 
       const deviceId = newId();
-      await tx.insert(devices).values({ id: deviceId, tenantId: t.id, userId: officerId, platform: 'android', appVersion: '0.0.0' });
+      await tx.insert(devices).values({ id: deviceId, tenantId: t.id, userId: officerId, platform: 'android', appVersion: '0.0.0', name: 'Seed phone' });
       await tx.insert(sessions).values({
         id: newId(),
         tenantId: t.id,
@@ -177,6 +178,12 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
       await tx.insert(kycChecks).values({
         id: newId(), tenantId: t.id, borrowerId: traderId, provider: 'manual', checkType: 'document', result: 'review',
         notes: 'Seed: ID photo awaiting branch check', performedBy: managerId,
+      });
+
+      // One synced mutation from the officer's phone (the borrower above, as if captured offline).
+      await tx.insert(syncMutations).values({
+        tenantId: t.id, mutationId: newId(), deviceId, userId: officerId, batchId: newId(), type: 'borrower.create', status: 'applied',
+        result: { server_ids: { borrower_id: traderId } },
       });
 
       // Products: a live weekly trader loan with a draft repricing, and a monthly SME loan in ZiG.

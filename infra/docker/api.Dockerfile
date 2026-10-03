@@ -6,7 +6,7 @@ RUN npm install -g pnpm@9.15.9
 WORKDIR /repo
 COPY . .
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
-    pnpm install --frozen-lockfile
+    pnpm install --frozen-lockfile --filter . --filter @lendgrid/api...
 RUN pnpm turbo run build --filter=@lendgrid/api...
 # Production dependencies plus the built workspace packages (their `files` fields decide what ships).
 RUN pnpm --filter @lendgrid/api deploy --prod /out
