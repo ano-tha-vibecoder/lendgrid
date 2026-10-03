@@ -99,7 +99,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Secret scan (full history)
-        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 git /repo --redact --no-banner
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 git /repo --redact --no-banner --verbose
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
