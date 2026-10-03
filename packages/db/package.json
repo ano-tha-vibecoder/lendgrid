@@ -23,6 +23,6 @@
   },
   "devDependencies": {
     "@lendgrid/config": "workspace:*",
-    "@electric-sql/pglite": "^0.3.0"
+    "@electric-sql/pglite": "^0.5.8"
   }
 }
