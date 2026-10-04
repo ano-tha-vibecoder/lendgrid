@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ApplicationCreateRequest } from './applications.js';
 import { BorrowerCreateRequest, BusinessProfile, ConsentCaptureRequest, FarmProfile, type BorrowerSummaryDto } from './borrowers.js';
 import type { ProductDto } from './products.js';
 
@@ -34,6 +35,8 @@ export const MutationPayloads = {
   'business.upsert': z.object({ borrower_id: z.uuid(), business: BusinessProfile }),
   'farm.upsert': z.object({ borrower_id: z.uuid(), farm: FarmProfile }),
   'consent.capture': z.object({ id: ClientId, borrower_id: z.uuid(), consent: ConsentCaptureRequest }),
+  'application.create': z.intersection(z.object({ id: ClientId }), ApplicationCreateRequest),
+  'application.submit': z.object({ application_id: z.uuid() }),
 } as const;
 export type MutationType = keyof typeof MutationPayloads;
 export const MUTATION_TYPES = Object.keys(MutationPayloads) as MutationType[];

@@ -154,6 +154,10 @@ export class SqliteSyncStore implements SyncStore {
     });
   }
 
+  async liveProducts(): Promise<ProductDto[]> {
+    return (await this.db.getAllAsync<{ data: string }>('SELECT data FROM products')).map((r) => JSON.parse(r.data) as ProductDto);
+  }
+
   async syncedBorrowers(): Promise<PulledBorrowerDto[]> {
     return (await this.db.getAllAsync<{ data: string }>('SELECT data FROM borrowers ORDER BY change_seq DESC')).map((r) => JSON.parse(r.data) as PulledBorrowerDto);
   }

@@ -25,6 +25,7 @@ export const scoreRuns = pgTable('score_runs', {
   result: jsonb('result').notNull(),
   createdBy: uuid('created_by').notNull(),
   createdAt: createdAt(),
+  applicationId: uuid('application_id'),
 });
 
 export const creditDecisions = pgTable('credit_decisions', {

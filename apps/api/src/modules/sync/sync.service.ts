@@ -8,6 +8,7 @@ import {
 import { AppError } from '../../common/app-error.js';
 import { DB } from '../../common/database.js';
 import type { RequestMeta } from '../audit/index.js';
+import { ApplicationsService } from '../applications/index.js';
 import { BorrowersService } from '../borrowers/index.js';
 import { DevicesService, type Principal } from '../identity/index.js';
 import { ProductsService } from '../products/index.js';
@@ -47,6 +48,7 @@ export class SyncService {
     private readonly devices: DevicesService,
     private readonly borrowers: BorrowersService,
     private readonly products: ProductsService,
+    private readonly applications: ApplicationsService,
   ) {}
 
   async push(p: Principal, body: SyncPushRequest, meta: RequestMeta): Promise<SyncPushResponse> {
@@ -134,6 +136,19 @@ export class SyncService {
           const d = parsed.data as { id: string; borrower_id: string; consent: Parameters<BorrowersService['captureConsent']>[2] };
           await this.borrowers.captureConsent(p, d.borrower_id, d.consent, fieldMeta, d.id);
           return { status: 'applied', server_ids: { consent_id: d.id } };
+        }
+        case 'application.create': {
+          const { id, ...body } = parsed.data as { id: string } & Parameters<ApplicationsService['create']>[1];
+          const r = await this.applications.create(p, body, fieldMeta, { id, source: 'field' });
+          return { status: r.replayed ? 'duplicate' : 'applied', server_ids: { application_id: r.id } };
+        }
+        case 'application.submit': {
+          const d = parsed.data as { application_id: string };
+          const current = await this.applications.get(p, d.application_id);
+          // Already submitted by an earlier push: same result, nothing to do.
+          if (current.state !== 'DRAFT') return { status: 'duplicate', server_ids: { application_id: d.application_id } };
+          await this.applications.submit(p, d.application_id, fieldMeta);
+          return { status: 'applied', server_ids: { application_id: d.application_id } };
         }
       }
     } catch (err) {
