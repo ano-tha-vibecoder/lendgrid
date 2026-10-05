@@ -102,10 +102,20 @@ export class BorrowersService implements OnModuleInit {
   }
 
   /** Non-PII facts other modules need about a borrower (applications). Throws 404 if missing or erased. */
-  async snapshot(p: Principal, id: string): Promise<{ id: string; displayName: string; district: string | null; kycStatus: Row['kycStatus']; branchId: string | null; status: Row['status'] }> {
+  async snapshot(p: Principal, id: string): Promise<{
+    id: string; displayName: string; district: string | null; kycStatus: Row['kycStatus']; branchId: string | null; status: Row['status'];
+    dateOfBirth: string | null; riskFlags: string[]; phoneSharedCount: number;
+  }> {
     return withTenant(this.db, p.tenantId, async (tx) => {
       const r = await this.load(tx, id);
-      return { id: r.id, displayName: r.displayName, district: r.district, kycStatus: r.kycStatus, branchId: r.branchId, status: r.status };
+      // How many borrowers in this tenant share this phone (by blind index, never decrypting), including this one.
+      const shared = r.phoneBidx
+        ? (await tx.select({ id: borrowers.id }).from(borrowers).where(and(eq(borrowers.phoneBidx, Buffer.from(r.phoneBidx)), ne(borrowers.status, 'erased')))).length
+        : 0;
+      return {
+        id: r.id, displayName: r.displayName, district: r.district, kycStatus: r.kycStatus, branchId: r.branchId, status: r.status,
+        dateOfBirth: r.dateOfBirth, riskFlags: r.riskFlags, phoneSharedCount: shared,
+      };
     });
   }
 

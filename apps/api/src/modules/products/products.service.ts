@@ -9,6 +9,7 @@ import {
   ProductCreateRequest, type FeeRule, type PenaltyRule, type ProductDto, type ProductPatchRequest, type ProductStatus, type SimulateRequest,
   type SimulationDto,
 } from '@lendgrid/schemas';
+import { parsePolicyExpression, PolicyExpressionError } from '@lendgrid/scoring';
 import { AppError } from '../../common/app-error.js';
 import { DB } from '../../common/database.js';
 import { AuditService, type RequestMeta } from '../audit/index.js';
@@ -49,7 +50,7 @@ function toDto(r: Row): ProductDto {
     penalty: r.penalty ? toPenaltyDto(r.penalty, c) : null,
     allocation_order: r.allocationOrder as ProductDto['allocation_order'],
     scorecard_version: r.scorecardVersion,
-    policy: r.policy,
+    policy: r.policy as ProductDto['policy'],
     created_at: r.createdAt.toISOString(),
     activated_at: r.activatedAt?.toISOString() ?? null,
     retired_at: r.retiredAt?.toISOString() ?? null,
@@ -63,8 +64,24 @@ function toPenaltyDto(p: StoredPenalty, currency: string): PenaltyRule {
     : { type: 'fixed', amount: dec(BigInt(p.amount_minor), currency), ...common };
 }
 
+/** Rule expressions are checked against the fact list on save, so a typo fails here and not at scoring time. */
+function assertRules(t: ProductCreateRequest): void {
+  const errors = (t.policy.rules ?? []).flatMap((r, i) => {
+    try {
+      parsePolicyExpression(r.when);
+      return [];
+    } catch (err) {
+      return [{ path: `policy.rules.${i}.when`, message: err instanceof PolicyExpressionError ? `${err.message} (at character ${err.position + 1})` : 'Invalid rule' }];
+    }
+  });
+  const ids = (t.policy.rules ?? []).map((r) => r.id);
+  if (new Set(ids).size !== ids.length) errors.push({ path: 'policy.rules', message: 'Rule ids must be unique' });
+  if (errors.length) throw new AppError(422, 'VALIDATION_FAILED', 'Invalid policy rule', undefined, errors);
+}
+
 /** Validated API terms → column values. Amounts are parsed with the product's currency (packages/money). */
 function toColumns(t: ProductCreateRequest) {
+  assertRules(t);
   const minor = (d: string) => parse(d, t.currency).amountMinor;
   return {
     name: t.name,

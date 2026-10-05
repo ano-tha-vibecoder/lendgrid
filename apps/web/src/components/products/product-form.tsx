@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ProductCreateRequest, type ProductDto } from '@lendgrid/schemas';
+import { DECLINE_REASONS, ProductCreateRequest, type DeclineReason, type ProductDto } from '@lendgrid/schemas';
 import { FieldError, Grid, ReadOnly, Section, SelectField as Select, TextField as Text } from '@/components/form';
 import { Alert, PrimaryButton } from '@/components/ui';
 import { ApiError } from '@/lib/api';
@@ -15,6 +15,16 @@ interface FeeDraft {
   value: string;
   timing: 'upfront_deducted' | 'upfront_added' | 'amortised';
 }
+
+interface RuleDraft {
+  id: string;
+  when: string;
+  outcome: 'refer' | 'decline';
+  reason: DeclineReason;
+}
+
+/** Facts a rule may use; the server checks each expression when the product is saved. */
+const RULE_FACTS = 'loan.amount, loan.term_months, business.tenure_months, applicant.age_at_maturity, score.value, score.band, bureau.status, kyc.status, internal.history, borrower.phone_shared_count, applications.declined_last_30d';
 
 interface FormState {
   code: string;
@@ -41,6 +51,7 @@ interface FormState {
   penalty_cap_pct: string;
   dsr_cap_pct: string;
   max_concurrent_loans: string;
+  rules: RuleDraft[];
   allocation_order: Terms['allocation_order'];
   scorecard_version: string | null;
 }
@@ -60,7 +71,7 @@ function fromProduct(p?: ProductDto): FormState {
       code: '', name: '', segment: 'informal_trader', currency: 'USD', borrower_types: ['individual'], min_amount: '', max_amount: '',
       min_term: '', max_term: '', term_unit: 'week', repayment_frequency: 'weekly', interest_method: 'flat', rate_pct: '',
       interest_rate_period: 'month', grace_periods: '0', fees: [], penalty_on: false, penalty_type: 'percent_of_arrears', penalty_value: '',
-      penalty_per: 'month', penalty_grace_days: '3', penalty_cap_pct: '100', dsr_cap_pct: '50', max_concurrent_loans: '1',
+      penalty_per: 'month', penalty_grace_days: '3', penalty_cap_pct: '100', dsr_cap_pct: '50', max_concurrent_loans: '1', rules: [],
       allocation_order: ['penalty', 'fee', 'interest', 'principal'], scorecard_version: null,
     };
   }
@@ -75,6 +86,7 @@ function fromProduct(p?: ProductDto): FormState {
     penalty_value: pen ? (pen.type === 'percent_of_arrears' ? bpsToPct(pen.value_bps) : pen.amount) : '', penalty_per: pen?.per ?? 'month',
     penalty_grace_days: String(pen?.grace_days ?? 3), penalty_cap_pct: pen?.cap_bps_of_principal != null ? bpsToPct(pen.cap_bps_of_principal) : '',
     dsr_cap_pct: p.policy.dsr_cap_bps != null ? bpsToPct(p.policy.dsr_cap_bps) : '', max_concurrent_loans: p.policy.max_concurrent_loans != null ? String(p.policy.max_concurrent_loans) : '',
+    rules: (p.policy.rules ?? []).map((r) => ({ ...r })),
     allocation_order: p.allocation_order, scorecard_version: p.scorecard_version,
   };
 }
@@ -100,6 +112,7 @@ function toTerms(f: FormState): unknown {
     policy: {
       ...(f.dsr_cap_pct.trim() ? { dsr_cap_bps: pctToBps(f.dsr_cap_pct) } : {}),
       ...(f.max_concurrent_loans.trim() ? { max_concurrent_loans: int(f.max_concurrent_loans) } : {}),
+      ...(f.rules.length ? { rules: f.rules.map((r) => ({ ...r, id: r.id.trim(), when: r.when.trim() })) } : {}),
     },
   };
 }
@@ -109,6 +122,8 @@ function fieldFor(path: string): string {
   if (path === 'interest_rate_bps') return 'rate_pct';
   if (path.startsWith('fees')) return 'fees';
   if (path.startsWith('penalty')) return 'penalty';
+  const rule = /^policy\.rules\.(\d+)/.exec(path);
+  if (rule) return `rules.${rule[1]}`;
   if (path.startsWith('policy')) return 'policy';
   return path.split('.')[0]!;
 }
@@ -263,6 +278,36 @@ export function ProductForm({ initial, submitLabel, onSubmit }: Props) {
         </Grid>
         <FieldError message={errors.policy} />
         <p className="mt-3 text-xs text-muted">Payments are applied in this order: {f.allocation_order.join(' → ')}.</p>
+      </Section>
+
+      <Section
+        title="Policy rules"
+        aside={<button type="button" className="text-sm font-semibold text-forest-700 hover:underline" onClick={() => set('rules', [...f.rules, { id: '', when: '', outcome: 'refer', reason: 'POLICY_KNOCKOUT' }])}>Add rule</button>}
+      >
+        <p className="text-sm text-muted">
+          Applied after the platform rules (age, arrears, write-offs, KYC, shared phones). A rule can only make a recommendation stricter. Example: <code className="font-mono text-xs">loan.amount &gt; 500 and business.tenure_months &lt; 12</code>
+        </p>
+        <div className="mt-3 space-y-3">
+          {f.rules.map((rule, i) => {
+            const update = (patch: Partial<RuleDraft>) => set('rules', f.rules.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+            return (
+              <div key={i} className="rounded-xl border border-line p-3">
+                <div className="grid gap-3 sm:grid-cols-[1fr_1fr_2fr_auto] sm:items-end">
+                  <Text label="Rule id" value={rule.id} onChange={(v) => update({ id: v.toUpperCase().replace(/[^A-Z0-9_]/g, '_') })} placeholder="BIG_LOAN" />
+                  <Select label="Outcome" value={rule.outcome} onChange={(v) => update({ outcome: v })} options={{ refer: 'Refer', decline: 'Decline' }} />
+                  <Select label="Reason shown" value={rule.reason} onChange={(v) => update({ reason: v })} options={DECLINE_REASONS} />
+                  <button type="button" onClick={() => set('rules', f.rules.filter((_, j) => j !== i))} className="h-11 rounded-lg px-3 text-sm font-semibold text-danger hover:bg-danger-soft">
+                    Remove
+                  </button>
+                </div>
+                <div className="mt-3">
+                  <Text label="When" value={rule.when} onChange={(v) => update({ when: v })} error={errors[`rules.${i}`]} wide placeholder="loan.amount > 500" />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <p className="mt-3 text-xs text-muted">Facts: {RULE_FACTS}. Operators: == != &lt; &lt;= &gt; &gt;= in [..] and or not.</p>
       </Section>
 
       <div className="flex justify-end">

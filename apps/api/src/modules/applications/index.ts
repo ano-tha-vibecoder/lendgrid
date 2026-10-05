@@ -47,6 +47,13 @@ class ApplicationsController {
     return this.etag(res, await this.apps.get(p, id));
   }
 
+  /** Deterministic replay of the application's score run: same inputs + scorecard version + policy → same result. */
+  @RequirePermission('application.read')
+  @Get(':id/replay')
+  replay(@CurrentPrincipal() p: Principal, @Param('id', uuid()) id: Id) {
+    return this.apps.replay(p, id);
+  }
+
   @RequirePermission('application.write')
   @Patch(':id')
   async patch(

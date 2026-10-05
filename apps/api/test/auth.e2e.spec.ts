@@ -181,7 +181,9 @@ describe('RBAC and mandatory TOTP', () => {
     const setup = await request(http).post('/v1/auth/mfa/setup').set(pending).expect(200);
     expect(setup.body.otpauth_url).toMatch(/^otpauth:\/\/totp\/LendGrid%3Aadmin%40harare\.demo\?/);
     const secret = base32Decode(setup.body.secret);
-    const codeAt = (offset: number) => hotp(secret, timeStep(Date.now()) + offset);
+    // Pin the step once: re-reading the clock could cross a 30 s boundary mid-test and turn "the used code" into a fresh one.
+    const step = timeStep(Date.now());
+    const codeAt = (offset: number) => hotp(secret, step + offset);
 
     const wrong = await request(http).post('/v1/auth/mfa/enable').set(pending).send({ code: '000000' === codeAt(0) ? '111111' : '000000' }).expect(401);
     expect(wrong.body.code).toBe('INVALID_MFA_CODE');

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DeclineReasonCode } from './decline-reasons.js';
 
 /** Money in API payloads: a string decimal in major units with up to 2 places (CLAUDE.md rule 1). */
 export const Decimal = z
@@ -38,11 +39,24 @@ export const PenaltyRule = z.discriminatedUnion('type', [
 ]);
 export type PenaltyRule = z.infer<typeof PenaltyRule>;
 
+/**
+ * A product policy rule (docs/06-SCORING.md §3). `when` is checked against the fact list when the product is saved
+ * (packages/scoring parsePolicyExpression); the platform defaults always apply as well.
+ */
+export const PolicyRuleSchema = z.object({
+  id: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_]{1,40}$/, 'Use capitals, digits and _'),
+  when: z.string().trim().min(3).max(300),
+  outcome: z.enum(['refer', 'decline']),
+  reason: DeclineReasonCode,
+});
+export type PolicyRuleInput = z.infer<typeof PolicyRuleSchema>;
+
 export const ProductPolicy = z.object({
   dsr_cap_bps: z.number().int().min(0).max(10_000).optional(),
   max_concurrent_loans: z.number().int().min(1).max(10).optional(),
   min_age: z.number().int().min(16).max(100).optional(),
   required_documents: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+  rules: z.array(PolicyRuleSchema).max(20).optional(),
 });
 
 const DEFAULT_ORDER = ['penalty', 'fee', 'interest', 'principal'] as const;

@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { ApplicantInput, OVERRIDE_REASONS } from './decisioning.js';
+import { DeclineReasonCode } from './decline-reasons.js';
 import { Decimal } from './products.js';
+
+export { DECLINE_REASONS, DeclineReasonCode, type DeclineReason } from './decline-reasons.js';
 
 /**
  * Form answers for scoring (form_version "trader-v1"): the scorecard's applicant inputs, minus what the
@@ -13,20 +16,6 @@ export const APPLICATION_FORM_VERSION = 'trader-v1';
 export const APPLICATION_STATES = ['DRAFT', 'SUBMITTED', 'IN_VERIFICATION', 'IN_REVIEW', 'APPROVED', 'DECLINED', 'REFERRED', 'WITHDRAWN'] as const;
 export type ApplicationState = (typeof APPLICATION_STATES)[number];
 
-/** Codes stored on every decline; shown to the borrower and used in fairness monitoring (docs/02 §6.1 D). */
-export const DECLINE_REASONS = {
-  LOW_AFFORDABILITY: 'Repayments would be too high for the income we could verify',
-  INSUFFICIENT_INCOME_EVIDENCE: 'Not enough evidence of income',
-  ADVERSE_CREDIT_HISTORY: 'Recent repayment problems on other loans',
-  OVER_INDEBTED: 'Too much existing debt',
-  KYC_NOT_VERIFIED: 'Identity could not be verified',
-  INCOMPLETE_DOCUMENTS: 'Required documents missing or not acceptable',
-  POLICY_KNOCKOUT: 'Does not meet the product rules',
-  SUSPECTED_FRAUD: 'Information could not be confirmed',
-  OTHER: 'Other (explained in the note)',
-} as const;
-export type DeclineReason = keyof typeof DECLINE_REASONS;
-const DeclineReasonCode = z.enum(Object.keys(DECLINE_REASONS) as [DeclineReason, ...DeclineReason[]]);
 
 export const ApplicationCreateRequest = z.object({
   borrower_id: z.uuid(),
@@ -90,6 +79,14 @@ export const ApplicationListQuery = z.object({
 });
 export type ApplicationListQuery = z.infer<typeof ApplicationListQuery>;
 
+export interface ReplayDto {
+  score_run_id: string;
+  scorecard_version: string;
+  /** match: re-running the stored inputs on the stored scorecard version and policy gives the same result. */
+  status: 'match' | 'differs';
+  diffs: string[];
+}
+
 export interface ApplicationDocumentDto {
   id: string;
   kind: string;
@@ -123,7 +120,21 @@ export interface ApplicationDto extends ApplicationSummaryDto {
   submitted_at: string | null;
   verified_at: string | null;
   documents: ApplicationDocumentDto[];
-  score: { score_run_id: string; score: number; band: string; recommendation: 'approve' | 'refer' | 'decline'; limit: string; scorecard_version: string; reasons_against: string[] } | null;
+  score: {
+    score_run_id: string;
+    score: number;
+    band: string;
+    /** Final recommendation: the scorecard's, made stricter by any policy rule that fired. */
+    recommendation: 'approve' | 'refer' | 'decline';
+    scorecard_recommendation: 'approve' | 'refer' | 'decline';
+    limit: string;
+    scorecard_version: string;
+    reasons_against: string[];
+    policy: {
+      outcome: 'pass' | 'refer' | 'decline';
+      rules: { id: string; fired: boolean; outcome: 'refer' | 'decline'; reason: string; reason_text: string; values: Record<string, string | number | boolean | null> }[];
+    } | null;
+  } | null;
   decision: {
     decision: 'approved' | 'declined' | 'referred';
     approved_amount: string | null;
