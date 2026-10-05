@@ -3,7 +3,8 @@ import { and, desc, eq, inArray } from 'drizzle-orm';
 import { creditDecisions, decisionSignoffs, newId, scoreRuns, users, withTenant, type Db, type Tx } from '@lendgrid/db';
 import type { DecisionRequest, ScoreRunRequest, SignoffRequest } from '@lendgrid/schemas';
 import {
-  assess, BLANK_APPLICANT, CHAMPION, SCORECARDS, whatIf, type Applicant, type Assessment, type CategoryOverrides, type DocFlag, type Txn,
+  applyPolicy, assess, BLANK_APPLICANT, CHAMPION, evaluatePolicy, SCORECARDS, whatIf, type Applicant, type Assessment, type CategoryOverrides, type DocFlag,
+  type Facts, type PolicyRule, type Txn,
 } from '@lendgrid/scoring';
 import { AppError } from '../../common/app-error.js';
 import { CryptoService } from '../../common/crypto.service.js';
@@ -18,6 +19,26 @@ interface StoredInputs {
   skipped: number;
   overrides: CategoryOverrides;
   docFlags: DocFlag[];
+  /** Policy rules and the pre-score facts they ran against (application runs). Absent on older runs. */
+  policy?: { rules: PolicyRule[]; facts: Facts };
+}
+
+/**
+ * Scorecard plus policy (docs/06 §1 steps 2–6): the policy can only make the recommendation stricter, and a decline
+ * carries no limit. Used by score() and replay(), so both always combine them the same way.
+ */
+function finalOutcome(a: Assessment, policy: StoredInputs['policy']) {
+  if (!policy) return { recommendation: a.rec, limit: a.limit, policy: null };
+  const facts: Facts = {
+    ...policy.facts,
+    'score.value': a.score,
+    'score.band': a.band,
+    'affordability.max_installment': Math.round(Math.max(0, a.maxInst) * 100) / 100,
+    'affordability.max_amount': Math.round(Math.max(0, a.maxAmt) * 100) / 100,
+  };
+  const result = evaluatePolicy(policy.rules, facts);
+  const recommendation = applyPolicy(a.rec, result);
+  return { recommendation, limit: recommendation === 'decline' ? 0 : a.limit, policy: result };
 }
 
 const toMinor = (usd: number) => BigInt(Math.round(usd * 100));
@@ -86,7 +107,9 @@ export class DecisioningService {
   ) {}
 
   /** `link.applicationId` links the run to an application (the applications module passes server-checked consent). */
-  async score(p: Principal, body: ScoreRunRequest, meta: RequestMeta, link: { applicationId?: string } = {}): Promise<ScoreRunDto> {
+  async score(
+    p: Principal, body: ScoreRunRequest, meta: RequestMeta, link: { applicationId?: string; policy?: { rules: PolicyRule[]; facts: Facts } } = {},
+  ): Promise<ScoreRunDto> {
     const card = SCORECARDS[body.scorecard_version ?? CHAMPION.version];
     if (!card) throw new AppError(422, 'SCORECARD_UNKNOWN', 'Unknown scorecard version', `Available: ${Object.keys(SCORECARDS).join(', ')}`);
     // Consent gate (CLAUDE.md rule 8): no consent, no statement analysis and no bureau data.
@@ -100,24 +123,25 @@ export class DecisioningService {
     };
     const a = assess(applicant, rows, { ...opts, card });
     const id = newId();
-    const inputs: StoredInputs = { applicant, rows, ...opts };
+    const inputs: StoredInputs = { applicant, rows, ...opts, ...(link.policy ? { policy: link.policy } : {}) };
     const inputsEnc = this.crypto.encrypt(new TextEncoder().encode(JSON.stringify(inputs)), aad(p.tenantId, id));
-    const result = resultSummary(a, rows, opts);
+    const final = finalOutcome(a, inputs.policy);
+    const result = { ...resultSummary(a, rows, opts), scorecard_recommendation: a.rec, ...(final.policy ? { policy: final.policy } : {}) };
 
     const [row] = await withTenant(this.db, p.tenantId, async (tx) => {
       const inserted = await tx
         .insert(scoreRuns)
         .values({
           id, tenantId: p.tenantId, applicantRef: body.applicant_ref, runId: a.runId, scorecardVersion: a.version, inputsEnc,
-          consentGiven: body.consent.given, consentVersion: body.consent.version, score: a.score, band: a.band, recommendation: a.rec,
-          limitMinor: toMinor(a.limit), maxAffordableMinor: toMinor(Math.floor(a.maxAmt * 100) / 100),
+          consentGiven: body.consent.given, consentVersion: body.consent.version, score: a.score, band: a.band, recommendation: final.recommendation,
+          limitMinor: toMinor(final.limit), maxAffordableMinor: toMinor(Math.floor(a.maxAmt * 100) / 100),
           inputErrors: a.inputIssues.filter((i) => i.level === 'error').length, result, createdBy: p.userId,
           applicationId: link.applicationId ?? null,
         })
         .returning();
       await this.audit.record(tx, {
         tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'score_run.create', entityType: 'score_run', entityId: id,
-        after: { scorecard_version: a.version, run_id: a.runId, score: a.score, band: a.band, recommendation: a.rec, limit: a.limit }, meta,
+        after: { scorecard_version: a.version, run_id: a.runId, score: a.score, band: a.band, recommendation: final.recommendation, limit: final.limit, policy: final.policy?.outcome ?? null }, meta,
       });
       return inserted;
     });
@@ -207,12 +231,15 @@ export class DecisioningService {
       throw new AppError(409, 'INPUTS_UNREADABLE', 'The stored inputs for this run cannot be decrypted');
     }
     const now = assess(inputs.applicant, inputs.rows, { card, skipped: inputs.skipped, overrides: inputs.overrides, docFlags: inputs.docFlags });
+    const final = finalOutcome(now, inputs.policy);
     const diffs: string[] = [];
     if (now.runId !== run.runId) diffs.push(`run ID ${now.runId} ≠ ${run.runId}`);
     if (now.score !== run.score) diffs.push(`score ${now.score} ≠ ${run.score}`);
     if (now.band !== run.band) diffs.push(`band ${now.band} ≠ ${run.band}`);
-    if (now.rec !== run.recommendation) diffs.push(`recommendation ${now.rec} ≠ ${run.recommendation}`);
-    if (toMinor(now.limit) !== run.limitMinor) diffs.push(`offer ${now.limit} ≠ ${toUsd(run.limitMinor)}`);
+    if (final.recommendation !== run.recommendation) diffs.push(`recommendation ${final.recommendation} ≠ ${run.recommendation}`);
+    if (toMinor(final.limit) !== run.limitMinor) diffs.push(`offer ${final.limit} ≠ ${toUsd(run.limitMinor)}`);
+    const stored = (run.result as { policy?: { outcome: string } }).policy?.outcome ?? null;
+    if ((final.policy?.outcome ?? null) !== stored) diffs.push(`policy ${final.policy?.outcome ?? 'none'} ≠ ${stored ?? 'none'}`);
     return { score_run_id: run.id, scorecard_version: run.scorecardVersion, status: diffs.length ? 'differs' : 'match', diffs };
   }
 

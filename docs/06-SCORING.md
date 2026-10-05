@@ -43,8 +43,16 @@ Every step writes structured output into `score_runs`, so any decision can be re
 
 Rules are data (JSON DSL evaluated in the core API, not in code):
 ```json
-{ "id": "MAX_DPD_CURRENT", "when": "internal.max_current_dpd > 30", "outcome": "decline", "reason": "CURRENT_ARREARS" }
+{ "id": "CURRENT_ARREARS", "when": "internal.current_arrears == true", "outcome": "decline", "reason": "ADVERSE_CREDIT_HISTORY" }
 ```
+
+**Implemented (S6)** in `packages/scoring/src/policy.ts`:
+- `when` is parsed by a small recursive-descent parser (never `eval`): `== != < <= > >=`, `in [..]`, `and`, `or`, `not`, parentheses, numbers, strings, `true/false/null`. Max 300 characters. Every identifier must be a known fact (`FACT_TYPES`); a typo is refused when the product is saved (422, path `policy.rules.N.when`).
+- Ordering comparisons on a missing (`null`) fact are false, so a rule never fires on missing data by accident.
+- Outcome: any fired `decline` → decline; else any fired `refer` → refer; else pass. Policy only makes the scorecard's recommendation stricter; a decline sets the limit to 0.
+- Platform defaults (`DEFAULT_POLICY_RULES`) run before the product's own rules (`policy.rules`, max 20): age 18–70 at maturity, ≥6 months trading for informal traders, current arrears, bureau write-off (only with bureau consent), failed KYC, phone shared by ≥3 borrowers (refer), possible duplicate (refer), >2 declines in 30 days (refer). Thresholds are starting points to calibrate with partners.
+- Until loans exist (S8), `internal.current_arrears` comes from the officer's "history with us" answer, and `bureau.status` from the officer's bureau answer. Max-active-loans and group rules come with loans and groups.
+- Each score run stores the rules and facts with its encrypted inputs, plus each rule's result and the facts it read. `GET /applications/{id}/replay` re-runs scorecard + policy from the stored copy, so a later product rule change does not alter a replay.
 
 ## 4. Layer 3: Affordability
 

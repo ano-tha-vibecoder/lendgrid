@@ -1,14 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, ne } from 'drizzle-orm';
 import { applicationDocuments, applications, FILE_KINDS, newId, withTenant, type Db, type Tx } from '@lendgrid/db';
 import { money, parse, toDecimalString } from '@lendgrid/money';
 import {
   APPLICATION_FORM_VERSION, DECLINE_REASONS, ScoreRunRequest, type ApplicationCreateRequest, type ApplicationDecisionRequest, type ApplicationDto,
   type ApplicationListQuery, type ApplicationPatchRequest, type ApplicationSignoffRequest, type ApplicationSummaryDto, type DeclineReason,
-  type DocumentReviewRequest, type ProductDto,
+  type DocumentReviewRequest, type ProductDto, type ReplayDto,
 } from '@lendgrid/schemas';
-import { ScorecardCurrencyError, scorecardLoan } from '@lendgrid/scoring';
+import { addDays, addMonths } from '@lendgrid/loan-engine';
+import { DEFAULT_POLICY_RULES, ScorecardCurrencyError, scorecardLoan, type Facts, type PolicyRule } from '@lendgrid/scoring';
 import { AppError } from '../../common/app-error.js';
+import { todayInHarare } from '../../common/business-date.js';
 import { DB } from '../../common/database.js';
 import { AuditService, type RequestMeta } from '../audit/index.js';
 import { BorrowersService, ConsentsService } from '../borrowers/index.js';
@@ -25,6 +27,27 @@ const invalidState = (row: Row, action: string) =>
 const makerChecker = (what: string) => new AppError(403, 'MAKER_CHECKER', `You captured this application`, `Another staff member must ${what}.`);
 export const applicationEtag = (r: { id: string; revision: number }) => `W/"${r.id}:${r.revision}"`;
 const KNOWN_KINDS = new Set<string>(FILE_KINDS);
+
+type StoredPolicyResult = { outcome: 'pass' | 'refer' | 'decline'; results: { id: string; fired: boolean; outcome: 'refer' | 'decline'; reason: string; values: Record<string, string | number | boolean | null> }[] };
+function policyDto(raw: unknown): NonNullable<ApplicationDto['score']>['policy'] {
+  if (!raw) return null;
+  const r = raw as StoredPolicyResult;
+  return {
+    outcome: r.outcome,
+    rules: r.results.map((x) => ({ ...x, reason_text: DECLINE_REASONS[x.reason as DeclineReason] ?? x.reason })),
+  };
+}
+
+/** Approximate last repayment date if disbursed on `from` (calendar arithmetic only, via loan-engine dates). */
+function maturity(from: string, term: number, unit: 'day' | 'week' | 'month'): string {
+  return unit === 'month' ? addMonths(from, term) : addDays(from, unit === 'week' ? term * 7 : term);
+}
+
+/** Whole years of age on `date` for someone born on `dob` (both YYYY-MM-DD). */
+export function ageOn(dob: string, date: string): number {
+  const years = Number(date.slice(0, 4)) - Number(dob.slice(0, 4));
+  return date.slice(5) < dob.slice(5) ? years - 1 : years;
+}
 
 /**
  * Origination (docs/03-ARCHITECTURE.md §5.4): DRAFT → SUBMITTED → IN_VERIFICATION → IN_REVIEW → APPROVED | DECLINED | REFERRED,
@@ -242,6 +265,13 @@ export class ApplicationsService {
     return this.get(p, id);
   }
 
+  /** Re-runs the application's score run from its stored inputs, scorecard version and policy (rule 9: replayable). */
+  async replay(p: Principal, id: string): Promise<ReplayDto> {
+    const row = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, id));
+    if (!row.scoreRunId) throw new AppError(409, 'NOT_READY', 'This application has not been scored');
+    return (await this.decisioning.replay(p, row.scoreRunId)) as ReplayDto;
+  }
+
   async withdraw(p: Principal, id: string, meta: RequestMeta): Promise<ApplicationDto> {
     await withTenant(this.db, p.tenantId, async (tx) => {
       const row = await this.load(tx, id, true);
@@ -292,6 +322,8 @@ export class ApplicationsService {
             score_run_id: run.id, score: run.score, band: run.band, recommendation: run.recommendation,
             limit: toDecimalString(money(BigInt(Math.round(run.limit * 100)), 'USD')), scorecard_version: run.scorecard_version,
             reasons_against: (run.result.reasons_against as string[] | undefined) ?? [],
+            scorecard_recommendation: (run.result.scorecard_recommendation as 'approve' | 'refer' | 'decline' | undefined) ?? run.recommendation,
+            policy: policyDto(run.result.policy),
           }
         : null,
       decision: row.decision
@@ -332,14 +364,42 @@ export class ApplicationsService {
       if (err instanceof ScorecardCurrencyError) throw new AppError(422, 'SCORING_CURRENCY_UNSUPPORTED', err.message);
       throw err;
     }
-    const bureau = await withTenant(this.db, p.tenantId, (tx) => this.consents.activeConsent(tx, row.borrowerId, 'credit_bureau_check'));
+    const { bureau, declined } = await withTenant(this.db, p.tenantId, async (tx) => ({
+      bureau: await this.consents.activeConsent(tx, row.borrowerId, 'credit_bureau_check'),
+      declined: (
+        await tx
+          .select({ id: applications.id })
+          .from(applications)
+          .where(and(eq(applications.borrowerId, row.borrowerId), eq(applications.state, 'DECLINED'), gt(applications.decidedAt, new Date(Date.now() - 30 * 86_400_000))))
+      ).length,
+    }));
+    const form = row.data as { tenure?: number; history?: string; bureau?: string };
+    // docs/06 §2–3 facts. Policy rules read only these; they are stored with the run so replay re-evaluates them exactly.
+    const facts: Facts = {
+      'applicant.age_at_maturity': borrower.dateOfBirth ? ageOn(borrower.dateOfBirth, maturity(todayInHarare(), row.requestedTerm, product.term_unit)) : null,
+      'business.tenure_months': form.tenure ?? null,
+      'loan.amount': Number(row.requestedAmountMinor) / 100,
+      'loan.term_months': loan.term,
+      'product.code': product.code,
+      'product.segment': product.segment,
+      'internal.history': form.history ?? 'none',
+      // Until loans exist (S8) the officer's answer is the only internal record.
+      'internal.current_arrears': form.history === 'now',
+      'bureau.consented': bureau !== null,
+      'bureau.status': bureau !== null ? (form.bureau ?? 'nofile') : 'nofile',
+      'kyc.status': borrower.kycStatus,
+      'borrower.possible_duplicate': borrower.riskFlags.includes('possible_duplicate'),
+      'borrower.phone_shared_count': borrower.phoneSharedCount,
+      'applications.declined_last_30d': declined,
+    };
+    const rules: PolicyRule[] = [...DEFAULT_POLICY_RULES, ...(product.policy.rules ?? [])];
     const request = ScoreRunRequest.parse({
       applicant_ref: row.id,
       applicant: { ...row.data, ...loan, name: borrower.displayName, loc: borrower.district ?? '' },
       consent: { given: bureau !== null, version: bureau?.textVersion ?? 'none' },
       statement: null,
     });
-    return this.decisioning.score(p, request, meta, { applicationId: row.id });
+    return this.decisioning.score(p, request, meta, { applicationId: row.id, policy: { rules, facts } });
   }
 
   private async verificationBlockers(p: Principal, row: Row): Promise<string[]> {

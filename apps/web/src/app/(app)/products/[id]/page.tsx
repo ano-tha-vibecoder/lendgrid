@@ -171,6 +171,18 @@ function Summary({ product: p, money }: { product: ProductDto; money: (d: string
     ],
     ['Payment order', p.allocation_order.join(' → ')],
     ['Policy', [p.policy.dsr_cap_bps != null ? `DSR cap ${formatBps(p.policy.dsr_cap_bps)}` : null, p.policy.max_concurrent_loans ? `max ${p.policy.max_concurrent_loans} loan(s) at once` : null].filter(Boolean).join(', ') || 'None'],
+    [
+      'Policy rules',
+      p.policy.rules?.length ? (
+        <ul className="space-y-1">
+          {p.policy.rules.map((r) => (
+            <li key={r.id}>
+              <span className="font-mono text-xs font-semibold">{r.id}</span>: {r.outcome} when <code className="font-mono text-xs">{r.when}</code>
+            </li>
+          ))}
+        </ul>
+      ) : 'Platform defaults only',
+    ],
   ];
   return (
     <section className="rounded-2xl border border-line bg-surface p-5">

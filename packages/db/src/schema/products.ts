@@ -20,6 +20,7 @@ export interface StoredPolicy {
   max_concurrent_loans?: number;
   min_age?: number;
   required_documents?: string[];
+  rules?: { id: string; when: string; outcome: 'refer' | 'decline'; reason: string }[];
 }
 
 export const loanProducts = pgTable('loan_products', {

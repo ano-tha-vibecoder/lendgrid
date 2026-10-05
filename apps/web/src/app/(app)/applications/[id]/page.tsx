@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { DECLINE_REASONS, OVERRIDE_REASONS, type ApplicationDto, type DeclineReason, type FileUrlResponse } from '@lendgrid/schemas';
+import { DECLINE_REASONS, OVERRIDE_REASONS, type ApplicationDto, type DeclineReason, type FileUrlResponse, type ReplayDto } from '@lendgrid/schemas';
 import { useSession } from '@/components/app-shell';
 import { StatePill } from '@/components/applications/state-pill';
 import { Alert, Spinner } from '@/components/ui';
@@ -144,8 +144,14 @@ export default function ApplicationPage() {
               {a.score.reasons_against.length ? (
                 <ul className="mt-2 list-disc pl-5 text-sm text-ink-soft">{a.score.reasons_against.map((r) => <li key={r}>{r}</li>)}</ul>
               ) : null}
+              {a.score.scorecard_recommendation !== a.score.recommendation ? (
+                <p className="mt-2 text-sm text-ink-soft">The scorecard alone recommends <strong>{a.score.scorecard_recommendation}</strong>; the policy rules below changed it.</p>
+              ) : null}
             </Panel>
           ) : null}
+
+          {a.score?.policy ? <PolicyPanel policy={a.score.policy} /> : null}
+          {a.score && can('application.read') ? <ReplayPanel appId={a.id} /> : null}
 
           {(a.state === 'IN_REVIEW' || (a.state === 'REFERRED' && !a.decision?.needs_signoff)) && can('application.decide') && !mine && a.score ? (
             <DecisionPanel app={a} busy={busy} onDecide={(body) => act('decision', body)} />
@@ -242,6 +248,57 @@ function SignoffPanel({ busy, amount, onSignoff }: { busy: boolean; amount: stri
         <Btn primary disabled={busy} onClick={() => onSignoff({ approved: true, note })}>Sign off</Btn>
         <Btn danger disabled={busy} onClick={() => onSignoff({ approved: false, note, decline_reasons: ['POLICY_KNOCKOUT'] })}>Refuse (declines)</Btn>
       </div>
+    </Panel>
+  );
+}
+
+function PolicyPanel({ policy }: { policy: NonNullable<NonNullable<ApplicationDto['score']>['policy']> }) {
+  const fired = policy.rules.filter((r) => r.fired);
+  const [all, setAll] = useState(false);
+  const tone = policy.outcome === 'decline' ? 'text-danger' : policy.outcome === 'refer' ? 'text-warn' : 'text-forest-700';
+  return (
+    <Panel title="Policy rules" aside={<span className={`text-xs font-bold uppercase ${tone}`}>{policy.outcome}</span>}>
+      {fired.length ? null : <p className="text-sm text-muted">All {policy.rules.length} rules passed.</p>}
+      <ul className="divide-y divide-line text-sm">
+        {(all ? policy.rules : fired).map((r) => (
+          <li key={r.id} className="py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-xs font-semibold">{r.id}</span>
+              <span className={`text-xs font-semibold ${r.fired ? (r.outcome === 'decline' ? 'text-danger' : 'text-warn') : 'text-muted'}`}>{r.fired ? r.outcome : 'passed'}</span>
+            </div>
+            {r.fired ? <div className="text-ink-soft">{r.reason_text}</div> : null}
+            <div className="text-xs text-muted">{Object.entries(r.values).map(([k, v]) => `${k} = ${v === null ? 'unknown' : String(v)}`).join(' · ')}</div>
+          </li>
+        ))}
+      </ul>
+      <button type="button" onClick={() => setAll(!all)} className="mt-2 text-xs font-semibold text-forest-700 hover:underline">{all ? 'Show fired rules only' : `Show all ${policy.rules.length} rules`}</button>
+    </Panel>
+  );
+}
+
+/** Re-runs the stored score run (inputs, scorecard version, rules and facts) and compares it with what was recorded. */
+function ReplayPanel({ appId }: { appId: string }) {
+  const { call } = useSession();
+  const [r, setR] = useState<ReplayDto | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const run = () => {
+    setErr(null);
+    call<ReplayDto>(`/applications/${appId}/replay`).then(setR).catch((e: unknown) => setErr(e instanceof ApiError ? e.message : 'Replay failed'));
+  };
+  return (
+    <Panel title="Replay" aside={<Btn small onClick={run}>Replay score</Btn>}>
+      <p className="text-sm text-muted">Re-runs the stored inputs through the same scorecard version and rules.</p>
+      {err ? <p className="mt-2 text-sm text-danger">{err}</p> : null}
+      {r ? (
+        r.status === 'match' ? (
+          <p className="mt-2 text-sm font-semibold text-forest-700">Identical result ({r.scorecard_version}).</p>
+        ) : (
+          <div className="mt-2 text-sm text-danger">
+            <p className="font-semibold">The replay differs from the recorded result:</p>
+            <ul className="list-disc pl-5">{r.diffs.map((d) => <li key={d}>{d}</li>)}</ul>
+          </div>
+        )
+      ) : null}
     </Panel>
   );
 }

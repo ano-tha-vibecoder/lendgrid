@@ -72,6 +72,7 @@ POST   /products/{id}/simulate  {amount, term, disbursement_date} → schedule, 
 POST   /products/{id}/revise    new draft version from this one (one draft per code)
 POST   /products/{id}/retire    live version only
 ```
+`policy.rules` (optional, max 20): `[{id: "BIG_LOAN", when: "loan.amount > 500", outcome: "refer"|"decline", reason: <DECLINE_REASONS code>}]`; expressions are checked on save (422 `policy.rules.N.when` with the position of the problem). See docs/06 §3.
 GET/POST/PATCH on a product return `ETag: W/"<id>:<revision>"`; PATCH requires a matching `If-Match` (428 without, 412 if stale). Amounts are string decimals in the product currency.
 
 ### 2.4a Ledger (read-only; postings come from domain services)
@@ -98,7 +99,7 @@ POST   /applications/{id}/offer/accept       {otp}    (borrower-facing, via pay/
 POST   /applications/{id}/contract/sign      {otp, signature_file_id?}
 GET    /applications?state=IN_REVIEW&branch_id=&sort=sla
 ```
-Implemented (S5): create (`application.write`), `PATCH` (If-Match, DRAFT only), `/submit`, `/verification/start`, `/documents/{docId}` `{status, file_id?, note}`, `/verification/complete` (scores on the server), `/decision` `{decision, amount?, term?, decline_reasons[], override_reason_category?, note}`, `/signoff` `{approved, note, decline_reasons[]}`, `/withdraw`, `GET /applications?state=&borrower_id=&sort=sla|recent`. Every response lists `blockers` (what must happen before the next step). Not yet: guarantors, collateral, bureau reports, offer/contract (S8).
+Implemented (S5): create (`application.write`), `PATCH` (If-Match, DRAFT only), `/submit`, `/verification/start`, `/documents/{docId}` `{status, file_id?, note}`, `/verification/complete` (scores on the server), `/decision` `{decision, amount?, term?, decline_reasons[], override_reason_category?, note}`, `/signoff` `{approved, note, decline_reasons[]}`, `/withdraw`, `GET /applications?state=&borrower_id=&sort=sla|recent`. Every response lists `blockers` (what must happen before the next step). The `score` block carries `recommendation` (after policy), `scorecard_recommendation` (before), and `policy {outcome, rules[{id, fired, outcome, reason, reason_text, values}]}`. `GET /applications/{id}/replay` (`application.read`) re-runs the stored score run and returns `{score_run_id, scorecard_version, status: match|differs, diffs[]}`. Not yet: guarantors, collateral, bureau reports, offer/contract (S8).
 
 ### 2.6 Loans
 ```
