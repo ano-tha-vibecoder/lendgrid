@@ -60,6 +60,7 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 10. [done] Origination (S5): migration `0007_applications.sql` (applications with a DB transition guard, frozen terms after submit, decline-reason and maker≠checker CHECKs; application_documents checklist; score_runs.application_id), `apps/api/src/modules/applications` (create/patch with If-Match, submit, verification start/documents/complete-and-score, decide with approval limits, refer, sign-off, withdraw, SLA queue), sync mutations `application.create`/`application.submit`, web `/applications`, `/applications/new`, `/applications/[id]`, field app offline application form. ZiG applications stop before scoring (USD-only scorecard).
 11. [partial] Scoring v1 (S6): policy rule DSL in `packages/scoring/src/policy.ts` (parsed, never eval'd; `DEFAULT_POLICY_RULES` + per-product `policy.rules` validated on save), applied after the scorecard at `completeVerification` (stricter only; decline → limit 0); rules + facts stored in the encrypted score-run inputs; `GET /applications/:id/replay`; web policy panel, replay button and product rules editor. The FastAPI statement service moves to S7.
 12. [partial] Statement analyser (S7): `services/scoring` (FastAPI; `ecocash` + `generic_table` parsers, document tamper checks, `scripts/accuracy.py` for real samples kept in `.data/statement-samples`), migration `0008_statements.sql` (append-only statements, rows AES-GCM encrypted, score_runs.statement_id), `apps/api/src/modules/statements` (`POST/GET /borrowers/:id/statements`, `GET /statements/:id`; consent-gated; categorisation and features via packages/scoring), the latest parsed statement used at scoring, web statement panel on the borrower page. Verified on one real EcoCash statement; no ground-truth CSV or second format yet.
+13. [done] Disbursement and loans (S8): migration `0009_loans.sql` (loans with frozen offer terms and a state guard, installments, disbursements with maker≠checker CHECK, one live payout per loan, status guard; journal FKs to loans), `apps/api/src/modules/loans` (offer with key-facts SMS + 6-digit acceptance code, contract PDF via pdf-lib, `POST /loans/:id/disbursements` with Idempotency-Key, approve/confirm/check/cancel, DISBURSEMENT posting + schedule + ACTIVE in one transaction), payout provider interface with a sandbox simulator (no EcoCash B2C credentials yet), web `/loans`, `/loans/[id]`, offer panel on approved applications. Runbook `docs/runbooks/payouts.md`.
 
 ## Scoring conventions
 - `packages/scoring` and `LendGrid-demo/src/lib/{scorecard,scoring,statement,counterfactual}.ts` must stay identical in behaviour. Change both, and keep both parity tests green.
@@ -77,7 +78,7 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 - Post journal entries only through `LedgerService.post(tx, …)` from the module that owns the state change, in the same transaction. Account codes come from `CHART_OF_ACCOUNTS` (`packages/db/src/chart-of-accounts.ts`); add codes there, never ad hoc.
 - Idempotency keys for postings must be derived from the source (e.g. `disbursement:<id>`, `payment:<provider-ref>`), so a retried job re-finds its entry instead of double-posting.
 - The app role cannot UPDATE/DELETE (or `SELECT … FOR UPDATE`) journal rows. Concurrency on reversals is handled by the unique `(tenant_id, reverses_entry_id)`.
-- `journal_entries.loan_id` has no FK yet; add it in the migration that creates `loans` (S8).
+- `journal_entries.loan_id` and `journal_lines.loan_id` reference `loans` (composite FK, migration 0009).
 - Products: change a live product by `revise` → edit draft → `activate`. Loans must store the product version id and a terms snapshot.
 
 ## Borrower and PII conventions
@@ -106,6 +107,13 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 - Bump a parser's `version` whenever its output for the same file could change; the version is stored with each analysis.
 - The API returns derived figures only. Rows (PII) are decrypted only to score, inside the scoring transaction.
 
+## Loan and payout conventions
+- A loan's terms are frozen at the offer (`terms_snapshot`, `offer` key facts; DB guard). Schedules come only from `ProductsService.simulate` (loan-engine): indicative at the offer, fixed from the disbursement's business date at activation.
+- Acceptance is by a 6-digit code sent to the borrower's verified phone and entered by the officer; codes are HMAC'd (`blindIndex(..., 'otp', ...)`), single-use, 30 min, 5 tries. The contract reads the full national ID, so it logs the PII access in the same transaction.
+- Payout requests need `Idempotency-Key` (namespaced per user). The checker is never the maker. Wallet payouts are marked `sent` before calling the provider; `unknown`/`sent` are resolved by lookup, never re-sent or cancelled.
+- The DISBURSEMENT entry, the installments and ACTIVE are written in one transaction, keyed `disbursement:<id>`. Fees deducted at payout are income at payout; interest and other fees are recognised when due (S10).
+- `PAYOUT_PROVIDER=simulator` is for development only (config refuses it in production).
+
 ## Origination conventions
 - Transitions are explicit service commands (`ApplicationsService.submit / startVerification / completeVerification / decide / signoff / withdraw`); the DB trigger `lendgrid_guard_application_update` refuses anything else, so add a state there and in `APPLICATION_STATES` together.
 - The capturing officer never verifies, decides or signs off their own application (service check plus a DB CHECK on approvals).
@@ -119,6 +127,7 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 - Access JWT 15 min (memory only in the web app). Refresh token `<tenant>.<session>.<secret>`: httpOnly SameSite=Strict cookie on `/v1/auth` for web, response body for `X-Client: field`.
 - Rate limits use Redis when `REDIS_URL` is set (required in production) and fall back to in-memory for dev/tests. Call `await limiter.hit(...)`.
 - Not built yet: password reset, user invite/management, OpenAPI generation, shadcn/ui (web uses plain Tailwind for now), React Query.
+- Role permissions changed in S8 (`loan.offer` for officers and managers, `loan.disburse.create` for managers): existing local databases need `.data/pglite` deleted to pick them up.
 
 ## Loan-engine conventions to confirm with design partners
 - A monthly quoted rate on a weekly/fortnightly schedule is converted by year fraction (month = 1/12, week = 1/52, day = 1/365).

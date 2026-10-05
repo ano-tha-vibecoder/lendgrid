@@ -1,0 +1,488 @@
+import { randomInt, timingSafeEqual } from 'node:crypto';
+import { Inject, Injectable } from '@nestjs/common';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { disbursements, installments, loans, newId, withTenant, type Db, type DisbursementChannel, type Tx } from '@lendgrid/db';
+import { money, parse, toDecimalString } from '@lendgrid/money';
+import type {
+  DisbursementCreateRequest, DisbursementDto, InstallmentDto, LoanDto, LoanStateDto, LoanSummaryDto, OfferKeyFacts, ProductDto, SimulationDto,
+} from '@lendgrid/schemas';
+import { AppError } from '../../common/app-error.js';
+import { todayInHarare } from '../../common/business-date.js';
+import { CryptoService } from '../../common/crypto.service.js';
+import { DB } from '../../common/database.js';
+import { PAYOUT_PROVIDER, PayoutUnavailable, type PayoutProvider, type PayoutResult } from '../../common/payout-provider.js';
+import { RateLimiter } from '../../common/rate-limiter.js';
+import { SMS_SENDER, type SmsSender } from '../../common/sms.js';
+import { ApplicationsService } from '../applications/index.js';
+import { AuditService, type RequestMeta } from '../audit/index.js';
+import { BorrowersService } from '../borrowers/index.js';
+import { FilesService } from '../files/index.js';
+import { userNames, type Principal } from '../identity/index.js';
+import { LedgerService } from '../ledger/index.js';
+import { ProductsService } from '../products/index.js';
+import { TenancyService } from '../tenancy/index.js';
+import { renderContract } from './contract.js';
+
+type Loan = typeof loans.$inferSelect;
+type Disbursement = typeof disbursements.$inferSelect;
+
+const OFFER_TTL_DAYS = 7;
+const CODE_TTL_MS = 30 * 60_000;
+const MAX_CODE_ATTEMPTS = 5;
+const CLEARING: Record<DisbursementChannel, string> = { cash: 'DISBURSEMENT_CLEARING:CASH', bank: 'DISBURSEMENT_CLEARING:BANK', ecocash: 'DISBURSEMENT_CLEARING:ECOCASH' };
+
+const notFound = () => new AppError(404, 'NOT_FOUND', 'Loan not found');
+const destAad = (tenantId: string, id: string) => `${tenantId}|disbursements.destination|${id}`;
+const fmt = (minor: bigint, currency: string) => toDecimalString(money(minor, currency));
+const maskTail = (s: string) => `****${s.slice(-4)}`;
+
+/**
+ * Offer → acceptance → disbursement → active loan (docs/03-ARCHITECTURE.md §5, docs/07-API-SPEC.md §2.6–2.7).
+ * Schedules come from the product's loan-engine path (ProductsService.simulate); the disbursement posts one balanced
+ * journal entry in the same transaction that activates the loan (CLAUDE.md rules 2 and 3).
+ */
+@Injectable()
+export class LoansService {
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Inject(SMS_SENDER) private readonly sms: SmsSender,
+    @Inject(PAYOUT_PROVIDER) private readonly payouts: PayoutProvider,
+    private readonly crypto: CryptoService,
+    private readonly limiter: RateLimiter,
+    private readonly audit: AuditService,
+    private readonly applications: ApplicationsService,
+    private readonly borrowers: BorrowersService,
+    private readonly products: ProductsService,
+    private readonly ledger: LedgerService,
+    private readonly files: FilesService,
+    private readonly tenancy: TenancyService,
+  ) {
+    this.files.registerOwner('loan', async (tx, id) => (await tx.select({ id: loans.id }).from(loans).where(eq(loans.id, id))).length === 1);
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Offer and acceptance
+
+  /** Makes the offer from an approved application and sends the key facts with a one-time acceptance code. */
+  async createOffer(p: Principal, applicationId: string, meta: RequestMeta): Promise<LoanDto> {
+    const app = await this.applications.approvedForLoan(p, applicationId);
+    const live = await withTenant(this.db, p.tenantId, async (tx) => {
+      const [row] = await tx.select().from(loans).where(and(eq(loans.applicationId, applicationId), sql`${loans.state} <> 'CANCELLED'`));
+      return row;
+    });
+    if (live) return this.get(p, live.id);
+
+    const target = await this.borrowers.smsTarget(p, app.borrowerId);
+    if (!target.phoneE164 || !target.verified) {
+      throw new AppError(409, 'PHONE_NOT_VERIFIED', 'The borrower’s mobile number must be verified first', 'The offer and its acceptance code go to that number. Verify it on the borrower page.');
+    }
+    const product = await this.products.get(p, app.productId);
+    const today = todayInHarare();
+    const sim = await this.products.simulate(p, app.productId, { amount: fmt(app.amountMinor, app.currency), term: app.term, disbursement_date: today });
+    const facts: OfferKeyFacts = { ...sim, expected_disbursement_date: today };
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const id = newId();
+
+    const loan = await withTenant(this.db, p.tenantId, async (tx) => {
+      // Works on both drivers (node-postgres and PGlite return rows differently from execute()).
+      const [{ seq }] = (await tx.select({ seq: sql<string>`nextval('loan_number_seq')::text` }).from(sql`(select 1) as one`)) as [{ seq: string }];
+      const [row] = await tx
+        .insert(loans)
+        .values({
+          id, tenantId: p.tenantId, branchId: app.branchId, loanNumber: `LN-${today.slice(0, 4)}-${seq.padStart(6, '0')}`, applicationId,
+          borrowerId: app.borrowerId, productId: app.productId, officerId: app.officerId, currency: app.currency, principalMinor: app.amountMinor,
+          term: app.term, termUnit: product.term_unit, termsSnapshot: product as unknown as Record<string, unknown>,
+          offer: facts as unknown as Record<string, unknown>, aprBps: sim.apr_bps, offeredBy: p.userId,
+          offerExpiresAt: new Date(Date.now() + OFFER_TTL_DAYS * 86_400_000), offerCodeHash: this.codeHash(p.tenantId, id, code),
+          offerCodeExpiresAt: new Date(Date.now() + CODE_TTL_MS),
+        })
+        .returning();
+      await this.audit.record(tx, {
+        tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'loan.offer', entityType: 'loan', entityId: id,
+        after: { application_id: applicationId, principal: sim.principal, term: app.term, apr_bps: sim.apr_bps, total_cost: sim.total_cost }, meta,
+      });
+      return row!;
+    });
+    await this.sendOfferSms(target.phoneE164, loan, facts, code);
+    return this.get(p, loan.id);
+  }
+
+  /** A new code (the old one expired, or the borrower lost it). Rate-limited per loan. */
+  async resendCode(p: Principal, id: string, meta: RequestMeta): Promise<LoanDto> {
+    const wait = await this.limiter.hit(`offer-code:${p.tenantId}:${id}`, 3, 15 * 60_000);
+    if (wait > 0) throw new AppError(429, 'RATE_LIMITED', 'Too many codes sent for this offer', `Try again in ${Math.ceil(wait / 60)} minute(s).`, undefined, { 'Retry-After': String(wait) });
+    const loan = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, id));
+    this.assertOfferOpen(loan);
+    const target = await this.borrowers.smsTarget(p, loan.borrowerId);
+    if (!target.phoneE164 || !target.verified) throw new AppError(409, 'PHONE_NOT_VERIFIED', 'The borrower’s mobile number must be verified first');
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      await tx.update(loans).set({ offerCodeHash: this.codeHash(p.tenantId, id, code), offerCodeExpiresAt: new Date(Date.now() + CODE_TTL_MS), offerCodeAttempts: 0 }).where(eq(loans.id, id));
+      await this.audit.record(tx, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'loan.offer_code', entityType: 'loan', entityId: id, meta });
+    });
+    await this.sendOfferSms(target.phoneE164, loan, loan.offer as unknown as OfferKeyFacts, code);
+    return this.get(p, id);
+  }
+
+  /**
+   * The officer enters the code the borrower received: proof the borrower saw the key facts and agreed. Generates
+   * and stores the contract in the same transaction.
+   */
+  async accept(p: Principal, id: string, code: string, meta: RequestMeta): Promise<LoanDto> {
+    const outcome = await withTenant(this.db, p.tenantId, async (tx) => {
+      const [loan] = await tx.select().from(loans).where(eq(loans.id, id)).for('update');
+      if (!loan) throw notFound();
+      this.assertOfferOpen(loan);
+      if (!loan.offerCodeHash || !loan.offerCodeExpiresAt || loan.offerCodeExpiresAt < new Date() || loan.offerCodeAttempts >= MAX_CODE_ATTEMPTS) {
+        return 'expired' as const;
+      }
+      if (!timingSafeEqual(Buffer.from(loan.offerCodeHash), this.codeHash(p.tenantId, id, code))) {
+        await tx.update(loans).set({ offerCodeAttempts: loan.offerCodeAttempts + 1 }).where(eq(loans.id, id));
+        return 'wrong' as const;
+      }
+      const acceptedAt = new Date();
+      const [tenant, party] = [await this.tenancy.getTenant(tx, p.tenantId), await this.borrowers.contractParty(tx, p, loan.borrowerId, meta)];
+      const snapshot = loan.termsSnapshot as unknown as ProductDto;
+      const pdf = await renderContract({
+        lender: tenant?.name ?? 'The lender', loanNumber: loan.loanNumber, borrower: party, product: `${snapshot.name} (v${snapshot.version})`,
+        currency: loan.currency as 'USD' | 'ZWG', term: loan.term, termUnit: loan.termUnit, facts: loan.offer as unknown as OfferKeyFacts, acceptedAt,
+        acceptedVia: 'code entered by the loan officer',
+      });
+      const fileId = await this.files.storeGenerated(tx, p, { ownerType: 'loan', ownerId: id, kind: 'contract', mime: 'application/pdf', data: pdf });
+      await tx
+        .update(loans)
+        .set({ state: 'PENDING_DISBURSEMENT', acceptedAt, acceptedRecordedBy: p.userId, offerCodeHash: null, offerCodeExpiresAt: null, contractFileId: fileId })
+        .where(eq(loans.id, id));
+      await this.audit.record(tx, {
+        tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'loan.accept', entityType: 'loan', entityId: id,
+        after: { contract_file_id: fileId, channel: 'otp_officer' }, meta,
+      });
+      return 'accepted' as const;
+    });
+    if (outcome === 'expired') throw new AppError(409, 'OFFER_CODE_INVALID', 'The code has expired or was entered wrongly too many times', 'Send a new code.');
+    if (outcome === 'wrong') throw new AppError(422, 'OFFER_CODE_INVALID', 'That code is not right', 'Check the SMS with the borrower and try again.');
+    return this.get(p, id);
+  }
+
+  async cancelOffer(p: Principal, id: string, reason: string, meta: RequestMeta): Promise<LoanDto> {
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const loan = await this.load(tx, id, true);
+      if (loan.state !== 'OFFERED' && loan.state !== 'PENDING_DISBURSEMENT') throw new AppError(409, 'INVALID_STATE', `A loan that is ${loan.state} cannot be cancelled`);
+      const [live] = await tx.select({ id: disbursements.id }).from(disbursements).where(and(eq(disbursements.loanId, id), inArray(disbursements.status, ['approved', 'sent', 'unknown', 'confirmed'])));
+      if (live) throw new AppError(409, 'INVALID_STATE', 'A disbursement for this loan is already approved', 'Cancel or resolve the disbursement first.');
+      await tx.update(disbursements).set({ status: 'cancelled', cancelReason: 'Loan cancelled' }).where(and(eq(disbursements.loanId, id), eq(disbursements.status, 'pending_approval')));
+      await tx.update(loans).set({ state: 'CANCELLED', closeReason: reason, offerCodeHash: null }).where(eq(loans.id, id));
+      await this.audit.record(tx, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'loan.cancel', entityType: 'loan', entityId: id, after: { reason }, meta });
+    });
+    return this.get(p, id);
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Disbursement (maker → checker → paid)
+
+  async requestDisbursement(p: Principal, loanId: string, body: DisbursementCreateRequest, idempotencyKey: string, meta: RequestMeta): Promise<DisbursementDto> {
+    const key = `${p.userId}:${idempotencyKey}`;
+    const id = newId();
+    const row = await withTenant(this.db, p.tenantId, async (tx) => {
+      const [prior] = await tx.select().from(disbursements).where(eq(disbursements.idempotencyKey, key));
+      if (prior) {
+        if (prior.loanId !== loanId || prior.channel !== body.channel) throw new AppError(409, 'IDEMPOTENCY_CONFLICT', 'This Idempotency-Key was used for a different request');
+        return prior;
+      }
+      const loan = await this.load(tx, loanId, true);
+      if (loan.state !== 'PENDING_DISBURSEMENT') {
+        throw new AppError(409, 'INVALID_STATE', loan.state === 'OFFERED' ? 'The borrower has not accepted the offer yet' : `A loan that is ${loan.state} cannot be disbursed`);
+      }
+      const [live] = await tx.select({ id: disbursements.id }).from(disbursements).where(and(eq(disbursements.loanId, loanId), sql`${disbursements.status} NOT IN ('failed','cancelled')`));
+      if (live) throw new AppError(409, 'INVALID_STATE', 'This loan already has a disbursement in progress', `Disbursement ${live.id}`);
+      const facts = loan.offer as unknown as OfferKeyFacts;
+      const destination = body.channel === 'ecocash' ? body.wallet : body.channel === 'bank' ? `${body.bank}|${body.account_number}|${body.account_name}` : null;
+      const masked = body.channel === 'ecocash' ? maskTail(body.wallet) : body.channel === 'bank' ? `${body.bank} ${maskTail(body.account_number)}` : null;
+      const [out] = await tx
+        .insert(disbursements)
+        .values({
+          id, tenantId: p.tenantId, loanId, channel: body.channel, amountMinor: parse(facts.net_disbursed, loan.currency).amountMinor, currency: loan.currency,
+          destinationEnc: destination ? this.crypto.encrypt(new TextEncoder().encode(destination), destAad(p.tenantId, id)) : null,
+          destinationMasked: masked, idempotencyKey: key, makerId: p.userId,
+        })
+        .returning();
+      await this.audit.record(tx, {
+        tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'disbursement.request', entityType: 'disbursement', entityId: id,
+        after: { loan_id: loanId, channel: body.channel, amount: facts.net_disbursed, destination: masked }, meta,
+      });
+      return out!;
+    });
+    return (await this.disbursementDtos(p, [row]))[0]!;
+  }
+
+  /**
+   * The checker approves. A wallet payout is sent at once: the row is marked `sent` before calling the provider, so a
+   * crash or timeout leaves a record that must be looked up, never re-sent (CLAUDE.md rule 6).
+   */
+  async approveDisbursement(p: Principal, id: string, meta: RequestMeta): Promise<DisbursementDto> {
+    const d = await withTenant(this.db, p.tenantId, async (tx) => {
+      const row = await this.loadDisbursement(tx, id, true);
+      if (row.status !== 'pending_approval') throw new AppError(409, 'INVALID_STATE', `This disbursement is ${row.status}`);
+      if (row.makerId === p.userId) throw new AppError(403, 'MAKER_CHECKER', 'You requested this disbursement, so someone else must approve it');
+      const wallet = row.channel === 'ecocash';
+      const [out] = await tx
+        .update(disbursements)
+        .set({ status: wallet ? 'sent' : 'approved', checkerId: p.userId, approvedAt: new Date(), ...(wallet ? { attempts: 1, sentAt: new Date() } : {}) })
+        .where(eq(disbursements.id, id))
+        .returning();
+      await this.audit.record(tx, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'disbursement.approve', entityType: 'disbursement', entityId: id, meta });
+      return out!;
+    });
+    if (d.channel === 'ecocash') {
+      const msisdn = this.crypto.decrypt(d.destinationEnc!, destAad(p.tenantId, id)).toString('utf8');
+      let result: PayoutResult;
+      try {
+        result = await this.payouts.send({ reference: d.id, amountMinor: d.amountMinor, currency: d.currency as 'USD' | 'ZWG', msisdn });
+      } catch (err) {
+        result = err instanceof PayoutUnavailable ? { status: 'unknown', error: 'Wallet payouts are not configured' } : { status: 'unknown', error: 'Provider error' };
+      }
+      await this.applyResult(p, id, result, meta);
+    }
+    return this.disbursement(p, id);
+  }
+
+  /** Cash handed over or bank transfer made: record the reference. Activates the loan and posts the journal entry. */
+  async confirmManual(p: Principal, id: string, reference: string, meta: RequestMeta): Promise<DisbursementDto> {
+    const d = await withTenant(this.db, p.tenantId, (tx) => this.loadDisbursement(tx, id));
+    if (d.channel === 'ecocash') throw new AppError(409, 'INVALID_STATE', 'Wallet payouts are confirmed by the provider', 'Use “Check with provider” instead.');
+    if (d.status !== 'approved') throw new AppError(409, 'INVALID_STATE', d.status === 'pending_approval' ? 'Waiting for approval' : `This disbursement is ${d.status}`);
+    await this.finalize(p, id, { providerRef: reference, confirmedBy: p.userId }, meta);
+    return this.disbursement(p, id);
+  }
+
+  /** Resolves a `sent`/`unknown` wallet payout by asking the provider. Never re-sends. */
+  async checkWithProvider(p: Principal, id: string, meta: RequestMeta): Promise<DisbursementDto> {
+    const d = await withTenant(this.db, p.tenantId, (tx) => this.loadDisbursement(tx, id));
+    if (d.channel !== 'ecocash' || (d.status !== 'sent' && d.status !== 'unknown')) throw new AppError(409, 'INVALID_STATE', `Nothing to check: this disbursement is ${d.status}`);
+    let result: PayoutResult;
+    try {
+      result = await this.payouts.lookup(d.id);
+    } catch (err) {
+      if (err instanceof PayoutUnavailable) throw new AppError(503, 'PAYOUT_UNAVAILABLE', 'Wallet payouts are not configured');
+      result = { status: 'unknown', error: 'Provider error' };
+    }
+    await this.applyResult(p, id, result, meta);
+    return this.disbursement(p, id);
+  }
+
+  async cancelDisbursement(p: Principal, id: string, reason: string, meta: RequestMeta): Promise<DisbursementDto> {
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const d = await this.loadDisbursement(tx, id, true);
+      // A wallet payout that was sent may have moved money: it can only be resolved, not cancelled.
+      if (d.status !== 'pending_approval' && !(d.status === 'approved' && d.channel !== 'ecocash')) {
+        throw new AppError(409, 'INVALID_STATE', `A disbursement that is ${d.status} cannot be cancelled`);
+      }
+      await tx.update(disbursements).set({ status: 'cancelled', cancelReason: reason }).where(eq(disbursements.id, id));
+      await this.audit.record(tx, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'disbursement.cancel', entityType: 'disbursement', entityId: id, after: { reason }, meta });
+    });
+    return this.disbursement(p, id);
+  }
+
+  private async applyResult(p: Principal, id: string, result: PayoutResult, meta: RequestMeta): Promise<void> {
+    if (result.status === 'confirmed') {
+      await this.finalize(p, id, { providerRef: result.providerRef, confirmedBy: null }, meta);
+      return;
+    }
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const d = await this.loadDisbursement(tx, id, true);
+      if (d.status === 'confirmed' || d.status === 'failed') return;
+      const set =
+        result.status === 'failed'
+          ? { status: 'failed' as const, lastError: result.error.slice(0, 300) }
+          : result.status === 'pending'
+            ? { status: 'sent' as const, providerRef: result.providerRef, lastError: null }
+            : { status: 'unknown' as const, lastError: result.error.slice(0, 300) };
+      await tx.update(disbursements).set(set).where(eq(disbursements.id, id));
+      await this.audit.record(tx, {
+        tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: `disbursement.${set.status}`, entityType: 'disbursement', entityId: id,
+        after: { provider: this.payouts.name, ...(set.lastError ? { error: set.lastError } : {}) }, meta,
+      });
+    });
+  }
+
+  /**
+   * Money confirmed out: in ONE transaction the disbursement is confirmed, the DISBURSEMENT entry posted, the schedule
+   * fixed from today's business date and the loan activated. Replays find the entry by its idempotency key.
+   */
+  private async finalize(p: Principal, id: string, how: { providerRef: string; confirmedBy: string | null }, meta: RequestMeta): Promise<void> {
+    const first = await withTenant(this.db, p.tenantId, (tx) => this.loadDisbursement(tx, id));
+    const loanRow = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, first.loanId));
+    const today = todayInHarare();
+    const sim: SimulationDto = await this.products.simulate(p, loanRow.productId, { amount: fmt(loanRow.principalMinor, loanRow.currency), term: loanRow.term, disbursement_date: today });
+
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const d = await this.loadDisbursement(tx, id, true);
+      if (d.status === 'confirmed') return;
+      const loan = await this.load(tx, d.loanId, true);
+      if (loan.state !== 'PENDING_DISBURSEMENT') throw new AppError(409, 'INVALID_STATE', `The loan is ${loan.state}`);
+      const cur = loan.currency;
+      const principal = money(loan.principalMinor, cur);
+      const net = money(d.amountMinor, cur);
+      const deducted = money(sim.fees.filter((f) => f.timing === 'upfront_deducted').reduce((s, f) => s + parse(f.amount, cur).amountMinor, 0n), cur);
+      if (net.amountMinor + deducted.amountMinor !== principal.amountMinor || parse(sim.net_disbursed, cur).amountMinor !== net.amountMinor) {
+        throw new AppError(409, 'INVALID_STATE', 'The amount to pay out no longer matches the loan terms', 'Cancel this disbursement and request it again.');
+      }
+      await this.ledger.ensureChart(tx, p.tenantId, cur);
+      const entry = await this.ledger.post(tx, {
+        tenantId: p.tenantId, entryType: 'DISBURSEMENT', effectiveOn: today, loanId: loan.id, source: { type: 'disbursement', id: d.id },
+        memo: `${loan.loanNumber} paid out (${d.channel})`, postedBy: p.userId, idempotencyKey: `disbursement:${d.id}`,
+        lines: [
+          { account: 'LOAN_PRINCIPAL_RECEIVABLE', debit: principal },
+          { account: CLEARING[d.channel], credit: net },
+          ...(deducted.amountMinor > 0n ? [{ account: 'FEE_INCOME', credit: deducted }] : []),
+        ],
+      });
+      await tx.insert(installments).values(
+        sim.installments.map((i) => ({
+          id: newId(), tenantId: p.tenantId, loanId: loan.id, seq: i.seq, dueOn: i.due_on, principalDueMinor: parse(i.principal, cur).amountMinor,
+          interestDueMinor: parse(i.interest, cur).amountMinor, feeDueMinor: parse(i.fee, cur).amountMinor,
+        })),
+      );
+      await tx
+        .update(disbursements)
+        .set({ status: 'confirmed', providerRef: how.providerRef, confirmedAt: new Date(), confirmedBy: how.confirmedBy, journalEntryId: entry.id, lastError: null })
+        .where(eq(disbursements.id, d.id));
+      await tx.update(loans).set({ state: 'ACTIVE', disbursedOn: today, maturityOn: sim.maturity_on }).where(eq(loans.id, loan.id));
+      await this.audit.record(tx, {
+        tenantId: p.tenantId, actorType: how.confirmedBy ? 'user' : 'system', actorId: p.userId, action: 'disbursement.confirm', entityType: 'disbursement', entityId: d.id,
+        after: { loan_id: loan.id, journal_entry_id: entry.id, provider_ref: how.providerRef, disbursed_on: today }, meta,
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Reads
+
+  async list(p: Principal, q: { state?: LoanStateDto; borrower_id?: string; application_id?: string }): Promise<LoanSummaryDto[]> {
+    const rows = await withTenant(this.db, p.tenantId, (tx) =>
+      tx
+        .select()
+        .from(loans)
+        .where(and(
+          q.state ? eq(loans.state, q.state) : undefined,
+          q.borrower_id ? eq(loans.borrowerId, q.borrower_id) : undefined,
+          q.application_id ? eq(loans.applicationId, q.application_id) : undefined,
+        ))
+        .orderBy(desc(loans.createdAt))
+        .limit(200),
+    );
+    const names = await this.borrowers.names(p, rows.map((r) => r.borrowerId));
+    return rows.map((r) => ({
+      id: r.id, loan_number: r.loanNumber, state: r.state, borrower: { id: r.borrowerId, name: names.get(r.borrowerId) ?? '' },
+      product_name: (r.termsSnapshot as { name?: string }).name ?? '', currency: r.currency as 'USD' | 'ZWG', principal: fmt(r.principalMinor, r.currency),
+      disbursed_on: r.disbursedOn, maturity_on: r.maturityOn,
+    }));
+  }
+
+  async get(p: Principal, id: string): Promise<LoanDto> {
+    const { loan, schedule, ds, outstanding, officer } = await withTenant(this.db, p.tenantId, async (tx) => {
+      const l = await this.load(tx, id);
+      return {
+        loan: l,
+        schedule: await tx.select().from(installments).where(eq(installments.loanId, id)).orderBy(installments.seq),
+        ds: await tx.select().from(disbursements).where(eq(disbursements.loanId, id)).orderBy(desc(disbursements.createdAt)),
+        outstanding: await this.ledger.loanBalance(tx, id, 'LOAN_PRINCIPAL_RECEIVABLE'),
+        officer: (await userNames(tx, [l.officerId])).get(l.officerId) ?? null,
+      };
+    });
+    const names = await this.borrowers.names(p, [loan.borrowerId]);
+    const snapshot = loan.termsSnapshot as unknown as ProductDto;
+    const cur = loan.currency;
+    const total = (i: typeof schedule[number]) => i.principalDueMinor + i.interestDueMinor + i.feeDueMinor + i.penaltyDueMinor;
+    const paid = (i: typeof schedule[number]) => i.principalPaidMinor + i.interestPaidMinor + i.feePaidMinor + i.penaltyPaidMinor;
+    const disbursementsDto = await this.disbursementDtos(p, ds);
+    return {
+      id: loan.id, loan_number: loan.loanNumber, state: loan.state, application_id: loan.applicationId,
+      borrower: { id: loan.borrowerId, name: names.get(loan.borrowerId) ?? '' },
+      product: { id: loan.productId, name: snapshot.name ?? '', version: snapshot.version ?? 0 },
+      officer: { id: loan.officerId, name: officer }, currency: cur as 'USD' | 'ZWG', principal: fmt(loan.principalMinor, cur), term: loan.term,
+      term_unit: loan.termUnit, apr_bps: loan.aprBps, offer: loan.offer as unknown as OfferKeyFacts, offered_at: loan.offeredAt.toISOString(),
+      offer_expires_at: loan.offerExpiresAt.toISOString(), accepted_at: loan.acceptedAt?.toISOString() ?? null, contract_file_id: loan.contractFileId,
+      disbursed_on: loan.disbursedOn, maturity_on: loan.maturityOn,
+      schedule: schedule.map((i): InstallmentDto => ({
+        seq: i.seq, due_on: i.dueOn, principal: fmt(i.principalDueMinor, cur), interest: fmt(i.interestDueMinor, cur), fee: fmt(i.feeDueMinor, cur),
+        penalty: fmt(i.penaltyDueMinor, cur), total: fmt(total(i), cur), paid: fmt(paid(i), cur), status: i.status,
+      })),
+      principal_outstanding: fmt(outstanding, cur), disbursements: disbursementsDto, blockers: this.blockers(loan, ds), created_at: loan.createdAt.toISOString(),
+    };
+  }
+
+  async disbursement(p: Principal, id: string): Promise<DisbursementDto> {
+    const row = await withTenant(this.db, p.tenantId, (tx) => this.loadDisbursement(tx, id));
+    return (await this.disbursementDtos(p, [row]))[0]!;
+  }
+
+  async disbursementQueue(p: Principal, status?: Disbursement['status']): Promise<DisbursementDto[]> {
+    const rows = await withTenant(this.db, p.tenantId, (tx) =>
+      tx.select().from(disbursements).where(status ? eq(disbursements.status, status) : undefined).orderBy(desc(disbursements.createdAt)).limit(200),
+    );
+    return this.disbursementDtos(p, rows);
+  }
+
+  private blockers(loan: Loan, ds: Disbursement[]): string[] {
+    const live = ds.find((d) => d.status !== 'failed' && d.status !== 'cancelled');
+    switch (loan.state) {
+      case 'OFFERED':
+        return loan.offerExpiresAt < new Date()
+          ? ['The offer has expired. Cancel it and make a new one.']
+          : ['Waiting for the borrower to accept: enter the 6-digit code they received by SMS.'];
+      case 'PENDING_DISBURSEMENT':
+        if (!live) return ['Request the disbursement (cash, bank or EcoCash).'];
+        if (live.status === 'pending_approval') return ['A second person with disbursement approval rights must approve it.'];
+        if (live.status === 'approved') return ['Record the cash receipt or bank transfer reference once the money is paid.'];
+        return ['The wallet payout is waiting for the provider. Check with the provider; do not send it again.'];
+      default:
+        return [];
+    }
+  }
+
+  private async disbursementDtos(p: Principal, rows: Disbursement[]): Promise<DisbursementDto[]> {
+    const names = await withTenant(this.db, p.tenantId, (tx) => userNames(tx, rows.flatMap((r) => [r.makerId, r.checkerId])));
+    return rows.map((r) => ({
+      id: r.id, loan_id: r.loanId, channel: r.channel, amount: fmt(r.amountMinor, r.currency), currency: r.currency as 'USD' | 'ZWG', destination: r.destinationMasked,
+      status: r.status, maker: { id: r.makerId, name: names.get(r.makerId) ?? null }, checker: r.checkerId ? { id: r.checkerId, name: names.get(r.checkerId) ?? null } : null,
+      approved_at: r.approvedAt?.toISOString() ?? null, provider_ref: r.providerRef, last_error: r.lastError, attempts: r.attempts,
+      confirmed_at: r.confirmedAt?.toISOString() ?? null, created_at: r.createdAt.toISOString(),
+    }));
+  }
+
+  private assertOfferOpen(loan: Loan): void {
+    if (loan.state !== 'OFFERED') throw new AppError(409, 'INVALID_STATE', `This offer is ${loan.state}`);
+    if (loan.offerExpiresAt < new Date()) throw new AppError(409, 'INVALID_STATE', 'The offer has expired', 'Cancel it and make a new offer.');
+  }
+
+  private codeHash(tenantId: string, loanId: string, code: string): Buffer {
+    return this.crypto.blindIndex(tenantId, 'otp', `offer:${loanId}:${code}`);
+  }
+
+  private async sendOfferSms(to: string, loan: Loan, f: OfferKeyFacts, code: string): Promise<void> {
+    const c = loan.currency === 'USD' ? 'US$' : 'ZWG ';
+    const n = f.installments.length;
+    const each = f.installments[0]?.total ?? '0.00';
+    await this.sms.send(
+      to,
+      `Loan offer ${loan.loanNumber}: borrow ${c}${f.principal}, you receive ${c}${f.net_disbursed}. ${n} payment${n === 1 ? '' : 's'} from ${c}${each}, ` +
+        `total ${c}${f.totals.repayable}, cost ${c}${f.total_cost}, APR ${(f.apr_bps / 100).toFixed(1)}%. ` +
+        `To accept, give code ${code} to your loan officer (valid 30 min). Never share it with anyone else.`,
+    );
+  }
+
+  private async load(tx: Tx, id: string, forUpdate = false): Promise<Loan> {
+    const q = tx.select().from(loans).where(eq(loans.id, id));
+    const [row] = forUpdate ? await q.for('update') : await q;
+    if (!row) throw notFound();
+    return row;
+  }
+
+  private async loadDisbursement(tx: Tx, id: string, forUpdate = false): Promise<Disbursement> {
+    const q = tx.select().from(disbursements).where(eq(disbursements.id, id));
+    const [row] = forUpdate ? await q.for('update') : await q;
+    if (!row) throw new AppError(404, 'NOT_FOUND', 'Disbursement not found');
+    return row;
+  }
+}

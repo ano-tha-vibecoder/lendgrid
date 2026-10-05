@@ -1,0 +1,111 @@
+import { z } from 'zod';
+import { ZimMobile } from './borrowers.js';
+import type { SimulationDto } from './products.js';
+
+export const LOAN_STATES = ['OFFERED', 'PENDING_DISBURSEMENT', 'ACTIVE', 'IN_ARREARS', 'CLOSED', 'WRITTEN_OFF', 'CANCELLED'] as const;
+export type LoanStateDto = (typeof LOAN_STATES)[number];
+
+export const OfferAcceptRequest = z.object({ code: z.string().regex(/^\d{6}$/, 'The 6-digit code from the borrower’s SMS') });
+export type OfferAcceptRequest = z.infer<typeof OfferAcceptRequest>;
+
+export const OfferCancelRequest = z.object({ reason: z.string().trim().min(3).max(300) });
+
+/** Where the money goes. Cash needs nothing; a wallet needs a Zimbabwe mobile number; a bank transfer needs an account. */
+export const DisbursementCreateRequest = z.discriminatedUnion('channel', [
+  z.object({ channel: z.literal('cash') }),
+  z.object({ channel: z.literal('ecocash'), wallet: ZimMobile }),
+  z.object({
+    channel: z.literal('bank'),
+    bank: z.string().trim().min(2).max(40),
+    account_number: z.string().trim().regex(/^\d{6,20}$/, '6 to 20 digits'),
+    account_name: z.string().trim().min(2).max(80),
+  }),
+]);
+export type DisbursementCreateRequest = z.infer<typeof DisbursementCreateRequest>;
+
+/** Cash handed over or bank transfer made: who recorded it and the reference (receipt or bank transaction number). */
+export const DisbursementConfirmRequest = z.object({ reference: z.string().trim().min(3).max(60) });
+export const DisbursementCancelRequest = z.object({ reason: z.string().trim().min(3).max(300) });
+
+export type DisbursementStatusDto = 'pending_approval' | 'approved' | 'sent' | 'confirmed' | 'failed' | 'unknown' | 'cancelled';
+
+export interface DisbursementDto {
+  id: string;
+  loan_id: string;
+  channel: 'cash' | 'bank' | 'ecocash';
+  amount: string;
+  currency: 'USD' | 'ZWG';
+  destination: string | null; // masked
+  status: DisbursementStatusDto;
+  maker: { id: string; name: string | null };
+  checker: { id: string; name: string | null } | null;
+  approved_at: string | null;
+  provider_ref: string | null;
+  last_error: string | null;
+  attempts: number;
+  confirmed_at: string | null;
+  created_at: string;
+}
+
+/** What the borrower is shown and sent before accepting (key facts). */
+export type OfferKeyFacts = SimulationDto & { expected_disbursement_date: string };
+
+export interface InstallmentDto {
+  seq: number;
+  due_on: string;
+  principal: string;
+  interest: string;
+  fee: string;
+  penalty: string;
+  total: string;
+  paid: string;
+  status: 'pending' | 'partially_paid' | 'paid' | 'overdue' | 'waived';
+}
+
+export interface LoanDto {
+  id: string;
+  loan_number: string;
+  state: LoanStateDto;
+  application_id: string | null;
+  borrower: { id: string; name: string };
+  product: { id: string; name: string; version: number };
+  officer: { id: string; name: string | null };
+  currency: 'USD' | 'ZWG';
+  principal: string;
+  term: number;
+  term_unit: 'day' | 'week' | 'month';
+  apr_bps: number;
+  offer: OfferKeyFacts;
+  offered_at: string;
+  offer_expires_at: string;
+  accepted_at: string | null;
+  contract_file_id: string | null;
+  disbursed_on: string | null;
+  maturity_on: string | null;
+  /** The fixed schedule once ACTIVE; empty before. */
+  schedule: InstallmentDto[];
+  /** From the ledger: principal still owed. */
+  principal_outstanding: string;
+  disbursements: DisbursementDto[];
+  /** What must happen before the next step, in plain language. */
+  blockers: string[];
+  created_at: string;
+}
+
+export interface LoanSummaryDto {
+  id: string;
+  loan_number: string;
+  state: LoanStateDto;
+  borrower: { id: string; name: string };
+  product_name: string;
+  currency: 'USD' | 'ZWG';
+  principal: string;
+  disbursed_on: string | null;
+  maturity_on: string | null;
+}
+
+export const LoanListQuery = z.object({
+  state: z.enum(LOAN_STATES).optional(),
+  borrower_id: z.uuid().optional(),
+  application_id: z.uuid().optional(),
+});

@@ -40,6 +40,8 @@ const Env = z.object({
   /** `console` logs messages (dev). No real provider yet: production uses `none`, which refuses to send. */
   SMS_PROVIDER: z.enum(['console', 'none']).optional(),
   // Statement extraction service (services/scoring). Unset: statement analysis returns 503; everything else works.
+  // Wallet payouts. simulator: deterministic sandbox (dev/demo only); none: cash and bank only.
+  PAYOUT_PROVIDER: z.enum(['simulator', 'none']).optional(),
   SCORING_URL: z.url().optional(),
   SCORING_TOKEN: z.string().min(32, 'SCORING_TOKEN must be at least 32 characters').optional(),
 });
@@ -62,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       config.FILE_STORAGE !== 's3' && 'FILE_STORAGE: must be s3 in production (local disk is not durable or shared)',
       !config.CLAMAV_HOST && 'CLAMAV_HOST: required in production (uploads must be virus-scanned)',
       config.SMS_PROVIDER === 'console' && 'SMS_PROVIDER: console would log OTP codes; not allowed in production',
+      config.PAYOUT_PROVIDER === 'simulator' && 'PAYOUT_PROVIDER: the simulator moves no money; not allowed in production',
     ].filter(Boolean);
     if (problems.length) throw new Error(`Invalid configuration:\n${problems.map((p) => `  ${p}`).join('\n')}`);
   }

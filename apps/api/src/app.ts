@@ -18,6 +18,7 @@ import { FilesModule } from './modules/files/index.js';
 import { HealthModule } from './modules/health/health.controller.js';
 import { IdentityModule } from './modules/identity/index.js';
 import { LedgerModule } from './modules/ledger/index.js';
+import { LoansModule } from './modules/loans/index.js';
 import { ProductsModule } from './modules/products/index.js';
 import { StatementsModule } from './modules/statements/index.js';
 import { SyncModule } from './modules/sync/index.js';
@@ -28,7 +29,7 @@ class AppModule {
   static forRoot(config: AppConfig, database: Database, redis: Redis | null): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forRoot(config, database, redis), TenancyModule, AuditModule, IdentityModule, HealthModule, DecisioningModule, LedgerModule, ProductsModule, FilesModule, BorrowersModule, StatementsModule, ApplicationsModule, SyncModule],
+      imports: [CoreModule.forRoot(config, database, redis), TenancyModule, AuditModule, IdentityModule, HealthModule, DecisioningModule, LedgerModule, ProductsModule, FilesModule, BorrowersModule, StatementsModule, ApplicationsModule, LoansModule, SyncModule],
     };
   }
 }

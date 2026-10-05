@@ -132,6 +132,24 @@ export class FilesService {
     return data;
   }
 
+  /**
+   * Stores a document the platform generated (e.g. a loan contract) as a usable file of its owner, inside the
+   * caller's transaction. Scanned like an upload, for consistency.
+   */
+  async storeGenerated(tx: Tx, p: Principal, spec: { ownerType: Row['ownerType']; ownerId: string; kind: Row['kind']; mime: Row['mime']; data: Buffer }): Promise<string> {
+    await this.assertOwner(tx, spec.ownerType, spec.ownerId);
+    const id = newId();
+    const key = `${p.tenantId}/${spec.ownerType}/${spec.ownerId}/${id}`;
+    await this.storage.write(key, spec.data, spec.mime);
+    const scan = await this.scanner.scan(spec.data);
+    await tx.insert(files).values({
+      id, tenantId: p.tenantId, ownerType: spec.ownerType, ownerId: spec.ownerId, kind: spec.kind, storageKey: key, mime: spec.mime,
+      sizeBytes: spec.data.length, sha256: createHash('sha256').update(spec.data).digest(), createdBy: p.userId,
+      status: scan === 'infected' ? ('rejected' as const) : ('uploaded' as const), scanStatus: scan, uploadedAt: new Date(),
+    });
+    return id;
+  }
+
   async listFor(tx: Tx, ownerType: Row['ownerType'], ownerId: string): Promise<Row[]> {
     return tx.select().from(files).where(and(eq(files.ownerType, ownerType), eq(files.ownerId, ownerId)));
   }
