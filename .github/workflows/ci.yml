@@ -151,7 +151,7 @@ jobs:
           echo "web=$repo/lendgrid-web:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           echo "scoring=$repo/lendgrid-scoring:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
       - name: API image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: infra/docker/api.Dockerfile
@@ -161,7 +161,7 @@ jobs:
           cache-from: type=gha,scope=api
           cache-to: type=gha,mode=max,scope=api
       - name: Web image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: infra/docker/web.Dockerfile
@@ -171,7 +171,7 @@ jobs:
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web
       - name: Scoring image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: infra/docker/scoring.Dockerfile
