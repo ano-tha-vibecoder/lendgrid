@@ -235,6 +235,8 @@ CREATE TABLE statements (
   parsed_at timestamptz
 );
 
+-- S7 (migration 0008): rows are stored as one AES-GCM blob `statements.rows_enc` instead of this table; add the
+-- table (expand) when reporting needs single rows. statements also gained tamper_details, parser, row_count.
 CREATE TABLE statement_transactions (      -- 🔒 consider encrypting description/counterparty
   id bigserial PRIMARY KEY,
   tenant_id uuid NOT NULL,

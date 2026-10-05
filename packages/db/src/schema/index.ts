@@ -6,3 +6,4 @@ export * from './ledger.js';
 export * from './borrowers.js';
 export * from './sync.js';
 export * from './applications.js';
+export * from './statements.js';

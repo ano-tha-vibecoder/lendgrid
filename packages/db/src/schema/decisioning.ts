@@ -26,6 +26,7 @@ export const scoreRuns = pgTable('score_runs', {
   createdBy: uuid('created_by').notNull(),
   createdAt: createdAt(),
   applicationId: uuid('application_id'),
+  statementId: uuid('statement_id'),
 });
 
 export const creditDecisions = pgTable('credit_decisions', {

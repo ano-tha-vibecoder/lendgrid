@@ -39,6 +39,9 @@ const Env = z.object({
   CLAMAV_PORT: z.coerce.number().int().positive().default(3310),
   /** `console` logs messages (dev). No real provider yet: production uses `none`, which refuses to send. */
   SMS_PROVIDER: z.enum(['console', 'none']).optional(),
+  // Statement extraction service (services/scoring). Unset: statement analysis returns 503; everything else works.
+  SCORING_URL: z.url().optional(),
+  SCORING_TOKEN: z.string().min(32, 'SCORING_TOKEN must be at least 32 characters').optional(),
 });
 
 export type AppConfig = z.infer<typeof Env> & { cookieSecure: boolean; logFormat: 'json' | 'pretty' };
@@ -63,6 +66,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     if (problems.length) throw new Error(`Invalid configuration:\n${problems.map((p) => `  ${p}`).join('\n')}`);
   }
   if (config.FILE_STORAGE === 's3' && !config.S3_BUCKET) throw new Error('Invalid configuration:\n  S3_BUCKET: required when FILE_STORAGE=s3');
+  if (config.SCORING_URL && !config.SCORING_TOKEN) throw new Error('Invalid configuration:\n  SCORING_TOKEN: required when SCORING_URL is set');
   return { ...config, cookieSecure: production, logFormat: config.LOG_FORMAT ?? (production ? 'json' : 'pretty') };
 }
 

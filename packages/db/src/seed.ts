@@ -18,6 +18,7 @@ import {
   devices,
   farms,
   files,
+  statements,
   groupMembers,
   journalEntries,
   journalLines,
@@ -175,6 +176,18 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
           channel: 'branch' as const, evidenceFileId: signatureId, capturedBy: officerId,
         })),
       );
+      // A statement upload the analyser could not read (a phone photo saved as PDF). Parsed analyses need the data
+      // key to encrypt their rows, so the seed only has this one.
+      const statementFileId = newId();
+      await tx.insert(files).values({
+        id: statementFileId, tenantId: t.id, ownerType: 'borrower', ownerId: traderId, kind: 'statement', storageKey: `seed/${t.id}/${statementFileId}`,
+        mime: 'application/pdf', sizeBytes: 5, sha256: new Uint8Array(32), status: 'uploaded', scanStatus: 'not_scanned', createdBy: officerId,
+        uploadedAt: new Date(),
+      });
+      await tx.insert(statements).values({
+        id: newId(), tenantId: t.id, borrowerId: traderId, fileId: statementFileId, sourceHint: 'ecocash', parseStatus: 'unsupported', pages: 1,
+        error: 'The PDF has no text layer (a scan or photo). Ask for the original statement download.', createdBy: officerId,
+      });
       await tx.insert(phoneVerifications).values({
         id: newId(), tenantId: t.id, borrowerId: traderId, phoneBidx: new Uint8Array(32), codeHash: new Uint8Array(32),
         expiresAt: new Date(Date.now() - 60_000), createdBy: officerId,

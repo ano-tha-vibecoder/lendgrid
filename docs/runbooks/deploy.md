@@ -31,7 +31,7 @@ CI builds both images on every PR and pushes `ghcr.io/<owner>/lendgrid-{api,web}
 ## Routine deploy
 
 1. Merge to `main`; wait for CI to push the images.
-2. On the host, set `API_IMAGE` and `WEB_IMAGE` in `.env.production` to the new `sha-` tags.
+2. On the host, set `API_IMAGE`, `WEB_IMAGE` and `SCORING_IMAGE` in `.env.production` to the new `sha-` tags (first time: also `SCORING_TOKEN`, `openssl rand -hex 32`).
 3. `docker compose -f docker-compose.prod.yml --env-file .env.production up -d`. `migrate` runs first; if it fails the old API keeps serving and nothing else changes.
 4. Watch `docker compose logs -f api` for a minute and check `/v1/health/ready`.
 

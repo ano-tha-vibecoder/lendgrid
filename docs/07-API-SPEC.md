@@ -59,9 +59,11 @@ POST   /files/presign        {owner_type, owner_id, kind, mime, size, sha256} �
 POST   /files/{id}/complete
 GET    /files/{id}/url       → short-lived signed download URL (audit logged)
 GET    /files/{id}           → status, scan_status, reject_reason
-POST   /statements           {borrower_id, file_id, source_hint} → 202 {statement_id}   (S7)
-GET    /statements/{id}      → status, tamper_flags, features, summary
+POST   /borrowers/{id}/statements  {file_id, source_hint?} → 201 StatementDto   (S7)
+GET    /borrowers/{id}/statements  → {data: StatementDto[]} newest first
+GET    /statements/{id}            → StatementDto
 ```
+Implemented (S7): the file must be the borrower's own `kind: statement`, `application/pdf`, scanned. Needs an active `statement_analysis` consent (409 `CONSENT_REQUIRED`). Analysis is synchronous (a 10-page statement takes about 2 s); one analysis per file, so a retry returns the same one. `parse_status`: `parsed` | `failed` | `unsupported` (kept, with `error`, so the officer sees why). Service down: 503 `STATEMENT_SERVICE_UNAVAILABLE`, nothing stored. `tamper_flags[{code, label, severity, detail}]`; `insights` are derived figures only (monthly totals, categories, quality issues), never descriptions or counterparties. The latest parsed statement is used automatically when an application is scored; the application's `score.statement` shows its quality.
 
 ### 2.4 Products
 ```

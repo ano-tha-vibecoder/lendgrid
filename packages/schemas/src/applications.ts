@@ -130,6 +130,10 @@ export interface ApplicationDto extends ApplicationSummaryDto {
     limit: string;
     scorecard_version: string;
     reasons_against: string[];
+    /** Scorecard warnings in plain language (e.g. statement used with caution). */
+    warnings: string[];
+    /** The statement the run used, if any (docs/06 §6); null when scored without one. */
+    statement: { level: 'good' | 'fair' | 'poor'; issues: string[] } | null;
     policy: {
       outcome: 'pass' | 'refer' | 'decline';
       rules: { id: string; fired: boolean; outcome: 'refer' | 'decline'; reason: string; reason_text: string; values: Record<string, string | number | boolean | null> }[];

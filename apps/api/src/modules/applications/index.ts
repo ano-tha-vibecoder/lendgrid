@@ -11,6 +11,7 @@ import { DecisioningModule } from '../decisioning/index.js';
 import { FilesModule } from '../files/index.js';
 import { CurrentPrincipal, ReqMeta, RequirePermission, type Principal } from '../identity/index.js';
 import { ProductsModule } from '../products/index.js';
+import { StatementsModule } from '../statements/index.js';
 import { applicationEtag, ApplicationsService } from './applications.service.js';
 
 export { ApplicationsService } from './applications.service.js';
@@ -118,7 +119,7 @@ class ApplicationsController {
 }
 
 @Module({
-  imports: [AuditModule, BorrowersModule, DecisioningModule, FilesModule, ProductsModule],
+  imports: [AuditModule, BorrowersModule, DecisioningModule, FilesModule, ProductsModule, StatementsModule],
   controllers: [ApplicationsController],
   providers: [ApplicationsService],
   exports: [ApplicationsService],

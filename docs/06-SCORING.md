@@ -136,6 +136,13 @@ Features from the lender's own data: days-late distribution per instalment, earl
 **Features (monthly aggregates over up to 6 months):**
 `avg_monthly_inflow`, `median_monthly_inflow`, `inflow_cv`, `inflow_trend_slope`, `active_days_per_month`, `unique_payers_count` (hashed), `top_payer_share` (concentration), `avg_eod_balance`, `min_balance_ratio`, `cash_out_ratio`, `betting_outflow_share`, `airtime_spend`, `loan_inflows_count`, `loan_repayment_regularity`, `failed_or_reversed_count`, `months_covered`.
 
+**Implemented (S7):**
+- `services/scoring` (Python) only extracts: PDF → rows `{date, time, description, amount, balance, reference}` plus document checks (`editing_software`, `pdf_producer_mismatch`, `edited_metadata`, `incremental_update`, `font_anomaly`, `duplicate_reference`). Parsers: `ecocash` 1.0.0 and `generic_table` 1.0.0. See `services/scoring/README.md`.
+- Categorisation, balance continuity (`balance_discontinuity` at ≥2 breaks), quality and features run in the core API with `packages/scoring/src/statement.ts`, the same code the scorecard uses, instead of a second implementation in Python. Categories are the scorecard's (`business_in`, `supplier`, ...), not the list above.
+- Issuers sometimes print a transaction's fee and tax lines out of posting order (seen on a real EcoCash statement). Rows with the same timestamp are reordered to the order their balances chain; amounts are never changed. Without this, a genuine statement showed 3 balance breaks and would have been flagged as edited.
+- Accuracy on real statements (kept outside the repo): one EcoCash statement, 10 pages, 207 rows: every dated line read, 0 skipped, 100% running-balance continuity, closing balance equals the printed current balance, no tamper flags. Re-saved and editor-saved copies were flagged; a copy with an amount edited in place kept its metadata but broke the running balance twice. Ground-truth CSVs are still needed to state field-level accuracy (the ≥95% target), and a second format.
+- EcoCash "Merchant to Subscriber" credits are not classified yet (46% of money in on the sample), so the statement is rated "fair" and they are not counted as income. Confirm what they are before adding a rule (in both packages/scoring and LendGrid-demo).
+
 **Known limitations (tell customers plainly):**
 - Many informal traders are cash-heavy, so mobile-money inflow understates income. That is why field verification carries weight.
 - A shared phone or wallet (spouse or family) mixes household and business flows.
