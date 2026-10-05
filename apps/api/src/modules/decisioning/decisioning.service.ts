@@ -85,7 +85,8 @@ export class DecisioningService {
     private readonly audit: AuditService,
   ) {}
 
-  async score(p: Principal, body: ScoreRunRequest, meta: RequestMeta): Promise<ScoreRunDto> {
+  /** `link.applicationId` links the run to an application (the applications module passes server-checked consent). */
+  async score(p: Principal, body: ScoreRunRequest, meta: RequestMeta, link: { applicationId?: string } = {}): Promise<ScoreRunDto> {
     const card = SCORECARDS[body.scorecard_version ?? CHAMPION.version];
     if (!card) throw new AppError(422, 'SCORECARD_UNKNOWN', 'Unknown scorecard version', `Available: ${Object.keys(SCORECARDS).join(', ')}`);
     // Consent gate (CLAUDE.md rule 8): no consent, no statement analysis and no bureau data.
@@ -111,6 +112,7 @@ export class DecisioningService {
           consentGiven: body.consent.given, consentVersion: body.consent.version, score: a.score, band: a.band, recommendation: a.rec,
           limitMinor: toMinor(a.limit), maxAffordableMinor: toMinor(Math.floor(a.maxAmt * 100) / 100),
           inputErrors: a.inputIssues.filter((i) => i.level === 'error').length, result, createdBy: p.userId,
+          applicationId: link.applicationId ?? null,
         })
         .returning();
       await this.audit.record(tx, {
@@ -253,6 +255,18 @@ export class DecisioningService {
         created_at: d.createdAt.toISOString(),
       };
     });
+  }
+
+  /** The decision made on a score run, if any (lets callers recover idempotently). */
+  async decisionForRun(p: Principal, scoreRunId: string): Promise<DecisionDto | null> {
+    const [d] = await withTenant(this.db, p.tenantId, (tx) => tx.select({ id: creditDecisions.id }).from(creditDecisions).where(eq(creditDecisions.scoreRunId, scoreRunId)));
+    return d ? this.getDecision(p, d.id) : null;
+  }
+
+  /** Summary of one run for other modules' read models (no inputs). Null if it does not exist. */
+  async scoreRunSummary(p: Principal, id: string): Promise<ScoreRunDto | null> {
+    const [row] = await withTenant(this.db, p.tenantId, (tx) => tx.select().from(scoreRuns).where(eq(scoreRuns.id, id)));
+    return row ? this.runDto(row) : null;
   }
 
   private runDto(r: typeof scoreRuns.$inferSelect): ScoreRunDto {

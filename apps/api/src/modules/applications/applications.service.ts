@@ -1,0 +1,436 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { and, asc, desc, eq, ne } from 'drizzle-orm';
+import { applicationDocuments, applications, FILE_KINDS, newId, withTenant, type Db, type Tx } from '@lendgrid/db';
+import { money, parse, toDecimalString } from '@lendgrid/money';
+import {
+  APPLICATION_FORM_VERSION, DECLINE_REASONS, ScoreRunRequest, type ApplicationCreateRequest, type ApplicationDecisionRequest, type ApplicationDto,
+  type ApplicationListQuery, type ApplicationPatchRequest, type ApplicationSignoffRequest, type ApplicationSummaryDto, type DeclineReason,
+  type DocumentReviewRequest, type ProductDto,
+} from '@lendgrid/schemas';
+import { ScorecardCurrencyError, scorecardLoan } from '@lendgrid/scoring';
+import { AppError } from '../../common/app-error.js';
+import { DB } from '../../common/database.js';
+import { AuditService, type RequestMeta } from '../audit/index.js';
+import { BorrowersService, ConsentsService } from '../borrowers/index.js';
+import { DecisioningService } from '../decisioning/index.js';
+import { fileUsable, FilesService } from '../files/index.js';
+import { approvalLimit, userNames, type Principal } from '../identity/index.js';
+import { ProductsService } from '../products/index.js';
+
+type Row = typeof applications.$inferSelect;
+
+const notFound = () => new AppError(404, 'NOT_FOUND', 'Application not found');
+const invalidState = (row: Row, action: string) =>
+  new AppError(409, 'INVALID_STATE', `Cannot ${action} an application that is ${row.state.toLowerCase().replace('_', ' ')}`);
+const makerChecker = (what: string) => new AppError(403, 'MAKER_CHECKER', `You captured this application`, `Another staff member must ${what}.`);
+export const applicationEtag = (r: { id: string; revision: number }) => `W/"${r.id}:${r.revision}"`;
+const KNOWN_KINDS = new Set<string>(FILE_KINDS);
+
+/**
+ * Origination (docs/03-ARCHITECTURE.md §5.4): DRAFT → SUBMITTED → IN_VERIFICATION → IN_REVIEW → APPROVED | DECLINED | REFERRED,
+ * plus WITHDRAWN. Each transition is an explicit command with guards and an audit record; the database refuses any
+ * other transition and freezes terms after submission. The person who captured an application never verifies or decides it.
+ */
+@Injectable()
+export class ApplicationsService {
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly audit: AuditService,
+    private readonly borrowers: BorrowersService,
+    private readonly consents: ConsentsService,
+    private readonly files: FilesService,
+    private readonly products: ProductsService,
+    private readonly decisioning: DecisioningService,
+  ) {}
+
+  async create(p: Principal, body: ApplicationCreateRequest, meta: RequestMeta, opts: { id?: string; source?: 'field' | 'branch' } = {}): Promise<ApplicationDto & { replayed?: boolean }> {
+    const id = opts.id ?? newId();
+    const borrower = await this.borrowers.snapshot(p, body.borrower_id);
+    const product = await this.products.get(p, body.product_id);
+    if (product.status !== 'active') throw new AppError(422, 'PRODUCT_NOT_ACTIVE', 'This product is not available for new loans');
+    const amountMinor = this.checkLimits(product, body.amount, body.term);
+    const replayed = await withTenant(this.db, p.tenantId, async (tx) => {
+      if (opts.id) {
+        const [existing] = await tx.select({ officerId: applications.officerId }).from(applications).where(eq(applications.id, opts.id));
+        if (existing?.officerId === p.userId) return true;
+        if (existing) throw new AppError(409, 'VALIDATION_FAILED', 'This id is already used by another record');
+      }
+      await tx.insert(applications).values({
+        id, tenantId: p.tenantId, branchId: borrower.branchId, borrowerId: borrower.id, productId: product.id, officerId: p.userId,
+        currency: product.currency, requestedAmountMinor: amountMinor, requestedTerm: body.term, purpose: body.purpose, data: body.form,
+        formVersion: APPLICATION_FORM_VERSION, source: opts.source ?? 'branch',
+      });
+      await this.record(tx, p, 'application.create', id, meta, { product: `${product.code} v${product.version}`, amount: body.amount, term: body.term });
+      return false;
+    });
+    return { ...(await this.get(p, id)), ...(replayed ? { replayed: true } : {}) };
+  }
+
+  async patch(p: Principal, id: string, body: ApplicationPatchRequest, ifMatch: string | undefined, meta: RequestMeta): Promise<ApplicationDto> {
+    if (!ifMatch) throw new AppError(428, 'PRECONDITION_REQUIRED', 'If-Match header required', 'Send the ETag from your last read of this application.');
+    const row = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, id));
+    if (row.state !== 'DRAFT') throw invalidState(row, 'edit');
+    if (ifMatch !== applicationEtag(row)) throw new AppError(412, 'PRECONDITION_FAILED', 'This application changed since you loaded it', 'Reload it, then make your change again.');
+    const product = await this.products.get(p, row.productId);
+    const amount = body.amount ?? toDecimalString(money(row.requestedAmountMinor, row.currency));
+    const amountMinor = this.checkLimits(product, amount, body.term ?? row.requestedTerm);
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const updated = await tx
+        .update(applications)
+        .set({
+          requestedAmountMinor: amountMinor, requestedTerm: body.term ?? row.requestedTerm, purpose: body.purpose ?? row.purpose,
+          data: body.form ?? row.data, revision: row.revision + 1,
+        })
+        .where(and(eq(applications.id, id), eq(applications.revision, row.revision)))
+        .returning({ id: applications.id });
+      if (!updated.length) throw new AppError(412, 'PRECONDITION_FAILED', 'This application changed since you loaded it');
+      await this.record(tx, p, 'application.update', id, meta, { fields: Object.keys(body) });
+    });
+    return this.get(p, id);
+  }
+
+  /** DRAFT → SUBMITTED: needs processing consent, a borrower not failed at KYC, a live product; builds the document checklist. */
+  async submit(p: Principal, id: string, meta: RequestMeta): Promise<ApplicationDto> {
+    const row = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, id));
+    if (row.state !== 'DRAFT') throw invalidState(row, 'submit');
+    const product = await this.products.get(p, row.productId);
+    if (product.status !== 'active') throw new AppError(422, 'PRODUCT_NOT_ACTIVE', 'This product version is no longer available', 'Start a new application on the current version.');
+    const borrower = await this.borrowers.snapshot(p, row.borrowerId);
+    if (borrower.kycStatus === 'failed') throw new AppError(422, 'NOT_READY', 'The borrower failed KYC');
+    const required = (product.policy.required_documents ?? []).filter((k) => KNOWN_KINDS.has(k));
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const current = await this.load(tx, id, true);
+      if (current.state !== 'DRAFT') throw invalidState(current, 'submit');
+      if (!(await this.consents.hasActiveConsent(tx, row.borrowerId, 'data_processing'))) {
+        throw new AppError(422, 'CONSENT_REQUIRED', 'The borrower has not consented to processing their information', 'Record consent on the borrower first.');
+      }
+      const latest = await this.latestFiles(tx, row.borrowerId);
+      if (required.length) {
+        await tx
+          .insert(applicationDocuments)
+          .values(required.map((kind) => ({ id: newId(), tenantId: p.tenantId, applicationId: id, kind, fileId: latest.get(kind) ?? null })))
+          .onConflictDoNothing();
+      }
+      await tx.update(applications).set({ state: 'SUBMITTED', submittedAt: new Date() }).where(eq(applications.id, id));
+      await this.record(tx, p, 'application.submit', id, meta, { required_documents: required });
+    });
+    return this.get(p, id);
+  }
+
+  /** SUBMITTED → IN_VERIFICATION, by someone other than the officer. */
+  async startVerification(p: Principal, id: string, meta: RequestMeta): Promise<ApplicationDto> {
+    await this.transition(p, id, meta, 'SUBMITTED', 'IN_VERIFICATION', 'application.verification.start', 'verify it');
+    return this.get(p, id);
+  }
+
+  async reviewDocument(p: Principal, id: string, documentId: string, body: DocumentReviewRequest, meta: RequestMeta): Promise<ApplicationDto> {
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const row = await this.load(tx, id, true);
+      if (row.state !== 'IN_VERIFICATION') throw invalidState(row, 'review documents for');
+      if (row.officerId === p.userId) throw makerChecker('check the documents');
+      const [doc] = await tx.select().from(applicationDocuments).where(and(eq(applicationDocuments.id, documentId), eq(applicationDocuments.applicationId, id)));
+      if (!doc) throw new AppError(404, 'NOT_FOUND', 'Document not found');
+      let fileId = body.file_id ?? (await this.latestFiles(tx, row.borrowerId)).get(doc.kind) ?? null;
+      if (body.file_id) await this.files.assertUsableFor(tx, body.file_id, 'borrower', row.borrowerId);
+      if (body.status === 'verified' && !fileId) throw new AppError(422, 'NOT_READY', `No ${doc.kind.replace('_', ' ')} has been uploaded for this borrower`);
+      fileId ??= doc.fileId;
+      await tx
+        .update(applicationDocuments)
+        .set({ status: body.status, fileId, note: body.note, verifiedBy: p.userId, verifiedAt: new Date() })
+        .where(eq(applicationDocuments.id, documentId));
+      await this.record(tx, p, `application.document.${body.status}`, id, meta, { kind: doc.kind });
+    });
+    return this.get(p, id);
+  }
+
+  /**
+   * IN_VERIFICATION → IN_REVIEW: every document verified and the borrower's KYC verified; then scores the application on the
+   * server. Consent for bureau data comes from the borrower's consent records, never from the client (CLAUDE.md rule 8).
+   */
+  async completeVerification(p: Principal, id: string, meta: RequestMeta): Promise<ApplicationDto> {
+    const row = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, id));
+    if (row.state !== 'IN_VERIFICATION') throw invalidState(row, 'complete verification of');
+    if (row.officerId === p.userId) throw makerChecker('complete verification');
+    const blockers = await this.verificationBlockers(p, row);
+    if (blockers.length) throw new AppError(422, 'NOT_READY', 'Verification is not complete', blockers.join(' '));
+    const run = await this.scoreApplication(p, row, meta);
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const current = await this.load(tx, id, true);
+      if (current.state !== 'IN_VERIFICATION') throw invalidState(current, 'complete verification of');
+      await tx.update(applications).set({ state: 'IN_REVIEW', verifiedAt: new Date(), scoreRunId: run.id }).where(eq(applications.id, id));
+      await this.record(tx, p, 'application.verification.complete', id, meta, { score_run_id: run.id, recommendation: run.recommendation });
+    });
+    return this.get(p, id);
+  }
+
+  /** Approve, decline or refer. Approvals respect the decider's approval limit; overrides follow the decisioning rules. */
+  async decide(p: Principal, id: string, body: ApplicationDecisionRequest, meta: RequestMeta): Promise<ApplicationDto> {
+    const row = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, id));
+    if (row.state !== 'IN_REVIEW' && row.state !== 'REFERRED') throw invalidState(row, 'decide');
+    if (row.officerId === p.userId) throw makerChecker('decide it');
+    // A REFERRED application with a credit decision is an approval waiting for sign-off, not a new decision.
+    if (row.state === 'REFERRED' && row.decisionId) throw new AppError(409, 'INVALID_STATE', 'This approval is waiting for sign-off', 'Use sign-off instead of a new decision.');
+    if (body.decision === 'refer') {
+      // Escalation, not a credit decision: the next decider decides on the same score run.
+      await withTenant(this.db, p.tenantId, async (tx) => {
+        const current = await this.load(tx, id, true);
+        if (current.state !== 'IN_REVIEW') throw invalidState(current, 'refer');
+        await tx.update(applications).set({ state: 'REFERRED', decision: 'referred', decidedBy: p.userId, decidedAt: new Date() }).where(eq(applications.id, id));
+        await this.record(tx, p, 'application.refer', id, meta, { note: body.note.slice(0, 200) });
+      });
+      return this.get(p, id);
+    }
+    if (!row.scoreRunId) throw new AppError(409, 'NOT_READY', 'This application has not been scored');
+
+    const product = await this.products.get(p, row.productId);
+    const amountMinor = body.decision === 'approve' && body.amount ? this.checkLimits(product, body.amount, body.term ?? row.requestedTerm) : row.requestedAmountMinor;
+    const term = body.term ?? row.requestedTerm;
+    if (body.decision === 'approve') await this.assertWithinApprovalLimit(p, row.currency, amountMinor);
+
+    const decision =
+      (await this.decisioning.decisionForRun(p, row.scoreRunId)) ??
+      (await this.decisioning.decide(
+        p,
+        {
+          score_run_id: row.scoreRunId, decision: body.decision as 'approve' | 'decline', amount: body.decision === 'approve' ? Number(amountMinor) / 100 : 0,
+          reason_category: body.override_reason_category, reason: body.note,
+        },
+        meta,
+      ));
+
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const current = await this.load(tx, id, true);
+      if (current.state !== row.state) throw invalidState(current, 'decide');
+      const base = { decisionId: decision.id, decidedBy: p.userId, decidedAt: new Date() };
+      if (body.decision === 'decline') {
+        await tx.update(applications).set({ ...base, state: 'DECLINED', decision: 'declined', declineReasons: body.decline_reasons }).where(eq(applications.id, id));
+      } else if (decision.needs_signoff) {
+        // An approval that needs a second person's sign-off before it is final.
+        await tx
+          .update(applications)
+          .set({ ...base, state: 'REFERRED', decision: 'referred', approvedAmountMinor: amountMinor, approvedTerm: term })
+          .where(eq(applications.id, id));
+      } else {
+        await tx.update(applications).set({ ...base, state: 'APPROVED', decision: 'approved', approvedAmountMinor: amountMinor, approvedTerm: term }).where(eq(applications.id, id));
+      }
+      await this.record(tx, p, 'application.decide', id, meta, {
+        decision: body.decision, amount: toDecimalString(money(amountMinor, row.currency)), is_override: decision.is_override,
+        needs_signoff: decision.needs_signoff, decline_reasons: body.decline_reasons,
+      });
+    });
+    return this.get(p, id);
+  }
+
+  /** Sign-off on an approval that needed it: approve makes it final, refusing declines the application. */
+  async signoff(p: Principal, id: string, body: ApplicationSignoffRequest, meta: RequestMeta): Promise<ApplicationDto> {
+    const row = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, id));
+    if (row.state !== 'REFERRED' || !row.decisionId || !row.approvedAmountMinor) throw invalidState(row, 'sign off');
+    if (row.officerId === p.userId) throw makerChecker('sign it off');
+    if (body.approved) await this.assertWithinApprovalLimit(p, row.currency, row.approvedAmountMinor);
+    const d = await this.decisioning.signoff(p, row.decisionId, { approved: body.approved, note: body.note }, meta);
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const current = await this.load(tx, id, true);
+      if (current.state !== 'REFERRED') throw invalidState(current, 'sign off');
+      if (body.approved) {
+        // decided_by stays the original decider; the sign-off itself is recorded in decision_signoffs.
+        await tx.update(applications).set({ state: 'APPROVED', decision: 'approved', decidedAt: new Date() }).where(eq(applications.id, id));
+      } else {
+        await tx.update(applications).set({ state: 'DECLINED', decision: 'declined', declineReasons: body.decline_reasons, decidedAt: new Date() }).where(eq(applications.id, id));
+      }
+      await this.record(tx, p, body.approved ? 'application.signoff.approve' : 'application.signoff.refuse', id, meta, { decision_id: d.id });
+    });
+    return this.get(p, id);
+  }
+
+  async withdraw(p: Principal, id: string, meta: RequestMeta): Promise<ApplicationDto> {
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const row = await this.load(tx, id, true);
+      if (['APPROVED', 'DECLINED', 'WITHDRAWN'].includes(row.state)) throw invalidState(row, 'withdraw');
+      await tx.update(applications).set({ state: 'WITHDRAWN' }).where(eq(applications.id, id));
+      await this.record(tx, p, 'application.withdraw', id, meta, { from: row.state });
+    });
+    return this.get(p, id);
+  }
+
+  async list(p: Principal, q: ApplicationListQuery): Promise<ApplicationSummaryDto[]> {
+    const rows = await withTenant(this.db, p.tenantId, (tx) =>
+      tx
+        .select()
+        .from(applications)
+        .where(and(q.state ? eq(applications.state, q.state) : ne(applications.state, 'WITHDRAWN'), q.borrower_id ? eq(applications.borrowerId, q.borrower_id) : undefined))
+        .orderBy(q.sort === 'sla' ? asc(applications.stateChangedAt) : desc(applications.createdAt))
+        .limit(q.limit),
+    );
+    return this.summaries(p, rows);
+  }
+
+  async get(p: Principal, id: string): Promise<ApplicationDto> {
+    const { row, docs } = await withTenant(this.db, p.tenantId, async (tx) => ({
+      row: await this.load(tx, id),
+      docs: await tx.select().from(applicationDocuments).where(eq(applicationDocuments.applicationId, id)).orderBy(asc(applicationDocuments.kind)),
+    }));
+    const [summary] = await this.summaries(p, [row]);
+    const names = await withTenant(this.db, p.tenantId, (tx) => userNames(tx, [row.decidedBy, ...docs.map((d) => d.verifiedBy)]));
+    const run = row.scoreRunId ? await this.decisioning.scoreRunSummary(p, row.scoreRunId) : null;
+    const decision = row.decisionId ? await this.decisioning.getDecision(p, row.decisionId) : null;
+    const dec = (minor: bigint | null) => (minor === null ? null : toDecimalString(money(minor, row.currency)));
+    return {
+      ...summary!,
+      purpose: row.purpose,
+      form: row.data,
+      form_version: row.formVersion,
+      revision: row.revision,
+      source: row.source,
+      submitted_at: row.submittedAt?.toISOString() ?? null,
+      verified_at: row.verifiedAt?.toISOString() ?? null,
+      documents: docs.map((d) => ({
+        id: d.id, kind: d.kind, file_id: d.fileId, status: d.status, note: d.note, verified_by: d.verifiedBy ? (names.get(d.verifiedBy) ?? null) : null,
+        verified_at: d.verifiedAt?.toISOString() ?? null,
+      })),
+      score: run
+        ? {
+            score_run_id: run.id, score: run.score, band: run.band, recommendation: run.recommendation,
+            limit: toDecimalString(money(BigInt(Math.round(run.limit * 100)), 'USD')), scorecard_version: run.scorecard_version,
+            reasons_against: (run.result.reasons_against as string[] | undefined) ?? [],
+          }
+        : null,
+      decision: row.decision
+        ? {
+            decision: row.decision, approved_amount: dec(row.approvedAmountMinor), approved_term: row.approvedTerm,
+            decline_reasons: row.declineReasons.map((c) => ({ code: c, text: DECLINE_REASONS[c as DeclineReason] ?? c })),
+            decided_by: row.decidedBy ? (names.get(row.decidedBy) ?? null) : null, decided_at: row.decidedAt?.toISOString() ?? null,
+            is_override: decision?.is_override ?? false, needs_signoff: decision?.status === 'awaiting sign-off',
+          }
+        : null,
+      blockers: await this.blockers(p, row),
+    };
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+
+  private async transition(p: Principal, id: string, meta: RequestMeta, from: Row['state'], to: Row['state'], action: string, what: string): Promise<void> {
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const row = await this.load(tx, id, true);
+      if (row.state !== from) throw invalidState(row, action.split('.').pop() ?? 'change');
+      if (row.officerId === p.userId) throw makerChecker(what);
+      await tx.update(applications).set({ state: to }).where(eq(applications.id, id));
+      await this.record(tx, p, action, id, meta, { from, to });
+    });
+  }
+
+  private async scoreApplication(p: Principal, row: Row, meta: RequestMeta) {
+    const product = await this.products.get(p, row.productId);
+    const borrower = await this.borrowers.snapshot(p, row.borrowerId);
+    let loan;
+    try {
+      loan = scorecardLoan({
+        currency: row.currency, amountMinor: row.requestedAmountMinor, term: row.requestedTerm, termUnit: product.term_unit,
+        interestRateBps: product.interest_rate_bps, interestRatePeriod: product.interest_rate_period,
+        percentFeesBps: product.fees.flatMap((f) => (f.type === 'percent' ? [f.value_bps] : [])),
+      });
+    } catch (err) {
+      if (err instanceof ScorecardCurrencyError) throw new AppError(422, 'SCORING_CURRENCY_UNSUPPORTED', err.message);
+      throw err;
+    }
+    const bureau = await withTenant(this.db, p.tenantId, (tx) => this.consents.activeConsent(tx, row.borrowerId, 'credit_bureau_check'));
+    const request = ScoreRunRequest.parse({
+      applicant_ref: row.id,
+      applicant: { ...row.data, ...loan, name: borrower.displayName, loc: borrower.district ?? '' },
+      consent: { given: bureau !== null, version: bureau?.textVersion ?? 'none' },
+      statement: null,
+    });
+    return this.decisioning.score(p, request, meta, { applicationId: row.id });
+  }
+
+  private async verificationBlockers(p: Principal, row: Row): Promise<string[]> {
+    const out: string[] = [];
+    const docs = await withTenant(this.db, p.tenantId, (tx) => tx.select().from(applicationDocuments).where(eq(applicationDocuments.applicationId, row.id)));
+    const open = docs.filter((d) => d.status !== 'verified').map((d) => d.kind.replace('_', ' '));
+    if (open.length) out.push(`Verify the documents: ${open.join(', ')}.`);
+    const borrower = await this.borrowers.snapshot(p, row.borrowerId);
+    if (borrower.kycStatus !== 'verified') out.push("The borrower's ID document has not been verified (KYC).");
+    if (row.currency !== 'USD') out.push('ZiG applications cannot be scored yet: the scorecard is calibrated in USD.');
+    return out;
+  }
+
+  private async blockers(p: Principal, row: Row): Promise<string[]> {
+    switch (row.state) {
+      case 'DRAFT': {
+        const out: string[] = [];
+        const consent = await withTenant(this.db, p.tenantId, (tx) => this.consents.hasActiveConsent(tx, row.borrowerId, 'data_processing'));
+        if (!consent) out.push('The borrower has not consented to processing their information.');
+        const borrower = await this.borrowers.snapshot(p, row.borrowerId);
+        if (borrower.kycStatus === 'failed') out.push('The borrower failed KYC.');
+        return out;
+      }
+      case 'SUBMITTED':
+        return ['Waiting for a verifier (not the capturing officer) to start verification.'];
+      case 'IN_VERIFICATION':
+        return this.verificationBlockers(p, row);
+      case 'REFERRED':
+        // An approval awaiting sign-off keeps its approved amount; a plain referral has none.
+        return row.approvedAmountMinor
+          ? ['Waiting for sign-off by someone other than the decider, within their approval limit.']
+          : ['Referred to someone with a higher approval limit.'];
+      default:
+        return [];
+    }
+  }
+
+  private async assertWithinApprovalLimit(p: Principal, currency: string, amountMinor: bigint): Promise<void> {
+    const limit = await withTenant(this.db, p.tenantId, (tx) => approvalLimit(tx, p, 'application.approve', currency));
+    if (limit === 'unlimited') return;
+    if (limit === null) throw new AppError(403, 'ABOVE_APPROVAL_LIMIT', `You have no approval limit in ${currency}`, 'Refer this application instead.');
+    if (amountMinor > limit) {
+      throw new AppError(403, 'ABOVE_APPROVAL_LIMIT', 'Above your approval limit', `Your limit is ${toDecimalString(money(limit, currency))} ${currency}. Refer this application instead.`);
+    }
+  }
+
+  /** Amount (string decimal) and term within the product's limits; returns the amount in minor units. */
+  private checkLimits(product: ProductDto, amount: string, term: number): bigint {
+    const minor = parse(amount, product.currency).amountMinor;
+    const errors: { path: string; message: string }[] = [];
+    const min = parse(product.min_amount, product.currency).amountMinor;
+    const max = parse(product.max_amount, product.currency).amountMinor;
+    if (minor < min || minor > max) errors.push({ path: 'amount', message: `Between ${product.min_amount} and ${product.max_amount} ${product.currency}` });
+    if (term < product.min_term || term > product.max_term) errors.push({ path: 'term', message: `Between ${product.min_term} and ${product.max_term} ${product.term_unit}s` });
+    if (product.repayment_frequency === 'fortnightly' && term % 2 !== 0) errors.push({ path: 'term', message: 'Fortnightly loans run for an even number of weeks' });
+    if (errors.length) throw new AppError(422, 'OUTSIDE_PRODUCT_LIMITS', 'Outside this product’s limits', undefined, errors);
+    return minor;
+  }
+
+  /** Latest usable borrower file per kind. */
+  private async latestFiles(tx: Tx, borrowerId: string): Promise<Map<string, string>> {
+    const files = (await this.files.listFor(tx, 'borrower', borrowerId)).filter(fileUsable).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    return new Map(files.map((f) => [f.kind, f.id]));
+  }
+
+  private async summaries(p: Principal, rows: Row[]): Promise<ApplicationSummaryDto[]> {
+    if (!rows.length) return [];
+    const borrowerNames = await this.borrowers.names(p, rows.map((r) => r.borrowerId));
+    const productIds = [...new Set(rows.map((r) => r.productId))];
+    const products = new Map((await Promise.all(productIds.map((id) => this.products.get(p, id)))).map((x) => [x.id, x]));
+    const officers = await withTenant(this.db, p.tenantId, (tx) => userNames(tx, rows.map((r) => r.officerId)));
+    return rows.map((r) => {
+      const prod = products.get(r.productId)!;
+      return {
+        id: r.id, state: r.state, borrower: { id: r.borrowerId, display_name: borrowerNames.get(r.borrowerId) ?? '' },
+        product: { id: prod.id, code: prod.code, version: prod.version, name: prod.name }, currency: r.currency as 'USD' | 'ZWG',
+        requested_amount: toDecimalString(money(r.requestedAmountMinor, r.currency)), requested_term: r.requestedTerm, term_unit: prod.term_unit,
+        officer: { id: r.officerId, name: officers.get(r.officerId) ?? '' }, state_changed_at: r.stateChangedAt.toISOString(), created_at: r.createdAt.toISOString(),
+      };
+    });
+  }
+
+  private async load(tx: Tx, id: string, forUpdate = false): Promise<Row> {
+    const q = tx.select().from(applications).where(eq(applications.id, id));
+    const [row] = forUpdate ? await q.for('update') : await q;
+    if (!row) throw notFound();
+    return row;
+  }
+
+  private record(tx: Tx, p: Principal, action: string, id: string, meta: RequestMeta, after: Record<string, unknown>) {
+    return this.audit.record(tx, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action, entityType: 'application', entityId: id, after, meta });
+  }
+}
+

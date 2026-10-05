@@ -14,6 +14,7 @@ export { AllowMfaPending, CurrentPrincipal, Public, ReqMeta, RequirePermission }
 export { hasPermission, type Principal } from './principal.js';
 export { userNames } from './user-names.js';
 export { DevicesService } from './devices.service.js';
+export { approvalLimit, type ApprovalAction } from './approval-limits.js';
 
 @Module({
   imports: [TenancyModule, AuditModule],

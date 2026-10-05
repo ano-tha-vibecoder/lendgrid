@@ -5,6 +5,8 @@ import { CHART_OF_ACCOUNTS } from './chart-of-accounts.js';
 import { newId } from './ids.js';
 import {
   approvalLimits,
+  applicationDocuments,
+  applications,
   auditLog,
   borrowerGroups,
   borrowers,
@@ -39,7 +41,7 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   Admin: ['*'],
   'Branch Manager': [
     'role.read', 'borrower.read', 'borrower.write', 'application.read', 'application.approve', 'loan.read', 'report.read',
-    'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'borrower.view_pii', 'device.manage',
+    'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'borrower.view_pii', 'device.manage', 'application.verify',
   ],
   'Loan Officer': [
     'borrower.read', 'borrower.write', 'application.read', 'application.write', 'loan.read', 'application.score', 'application.decide',
@@ -47,7 +49,7 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   ],
   'Credit Analyst': [
     'borrower.read', 'borrower.view_pii', 'application.read', 'application.approve', 'loan.read',
-    'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc',
+    'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'application.verify',
   ],
   Collections: ['borrower.read', 'loan.read', 'collection.write', 'product.read'],
   Finance: ['loan.read', 'loan.disburse.create', 'loan.disburse.approve', 'payment.write', 'report.read', 'product.read', 'ledger.read'],
@@ -107,6 +109,8 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
       await tx.insert(approvalLimits).values([
         { id: newId(), tenantId: t.id, roleId: roleIds['Loan Officer']!, action: 'application.approve', currency: 'USD', maxAmountMinor: 50_000n },
         { id: newId(), tenantId: t.id, roleId: roleIds['Credit Analyst']!, action: 'application.approve', currency: 'USD', maxAmountMinor: 500_000n },
+        { id: newId(), tenantId: t.id, roleId: roleIds['Branch Manager']!, action: 'application.approve', currency: 'USD', maxAmountMinor: 200_000n },
+        { id: newId(), tenantId: t.id, roleId: roleIds['Branch Manager']!, action: 'application.approve', currency: 'ZWG', maxAmountMinor: 5_000_000n },
       ]);
 
       const deviceId = newId();
@@ -188,6 +192,7 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
 
       // Products: a live weekly trader loan with a draft repricing, and a monthly SME loan in ZiG.
       const activatedAt = new Date();
+      const traderV1 = newId();
       const trader = {
         tenantId: t.id, code: 'TRADER-WK', name: 'Market trader weekly', segment: 'informal_trader' as const, currency: 'USD',
         borrowerTypes: ['individual', 'business'], minAmountMinor: 5_000n, maxAmountMinor: 100_000n, minTerm: 4, maxTerm: 26,
@@ -195,11 +200,11 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
         interestRatePeriod: 'month' as const,
         fees: [{ code: 'ARR', type: 'percent' as const, value_bps: 300, timing: 'upfront_deducted' as const }],
         penalty: { type: 'percent_of_arrears' as const, value_bps: 500, per: 'month' as const, grace_days: 3, cap_bps_of_principal: 10_000 },
-        allocationOrder: ['penalty', 'fee', 'interest', 'principal'], policy: { dsr_cap_bps: 5_000, max_concurrent_loans: 1 },
+        allocationOrder: ['penalty', 'fee', 'interest', 'principal'], policy: { dsr_cap_bps: 5_000, max_concurrent_loans: 1, required_documents: ['id_front', 'stall_photo'] },
         createdBy: adminId,
       };
       await tx.insert(loanProducts).values([
-        { ...trader, id: newId(), version: 1, status: 'active', activatedBy: adminId, activatedAt },
+        { ...trader, id: traderV1, version: 1, status: 'active', activatedBy: adminId, activatedAt },
         { ...trader, id: newId(), version: 2, name: 'Market trader weekly (2027 pricing)', interestRateBps: 900 },
         {
           id: newId(), tenantId: t.id, code: 'SME-ZWG', version: 1, name: 'SME working capital (ZiG)', segment: 'sme', currency: 'ZWG',
@@ -209,6 +214,15 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
           allocationOrder: ['penalty', 'fee', 'interest', 'principal'], createdBy: adminId, status: 'active', activatedBy: adminId, activatedAt,
         },
       ]);
+
+      // A draft application from Tendai for the live trader product, with its document checklist.
+      const applicationId = newId();
+      await tx.insert(applications).values({
+        id: applicationId, tenantId: t.id, branchId: branchIds[0]!, borrowerId: traderId, productId: traderV1, officerId: officerId, currency: 'USD',
+        requestedAmountMinor: 30_000n, requestedTerm: 8, purpose: 'Restock vegetables for the festive season', formVersion: 'trader-v1',
+        data: { seed: true },
+      });
+      await tx.insert(applicationDocuments).values({ id: newId(), tenantId: t.id, applicationId, kind: 'id_front' });
 
       // Chart of accounts in both currencies, an opening-float entry and its reversal.
       const accountIds = new Map<string, string>();

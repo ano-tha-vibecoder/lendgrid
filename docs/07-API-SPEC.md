@@ -98,6 +98,7 @@ POST   /applications/{id}/offer/accept       {otp}    (borrower-facing, via pay/
 POST   /applications/{id}/contract/sign      {otp, signature_file_id?}
 GET    /applications?state=IN_REVIEW&branch_id=&sort=sla
 ```
+Implemented (S5): create (`application.write`), `PATCH` (If-Match, DRAFT only), `/submit`, `/verification/start`, `/documents/{docId}` `{status, file_id?, note}`, `/verification/complete` (scores on the server), `/decision` `{decision, amount?, term?, decline_reasons[], override_reason_category?, note}`, `/signoff` `{approved, note, decline_reasons[]}`, `/withdraw`, `GET /applications?state=&borrower_id=&sort=sla|recent`. Every response lists `blockers` (what must happen before the next step). Not yet: guarantors, collateral, bureau reports, offer/contract (S8).
 
 ### 2.6 Loans
 ```

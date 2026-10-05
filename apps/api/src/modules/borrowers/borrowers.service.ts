@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
-import { and, asc, desc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import {
   borrowerGroups, borrowers, businesses, farms, groupMembers, kycChecks, newId, phoneVerifications, withTenant, type Db, type Tx,
 } from '@lendgrid/db';
@@ -99,6 +99,21 @@ export class BorrowersService implements OnModuleInit {
     });
     if (possible === 'replayed') return { borrower: await this.get(p, id, false, meta), possible_duplicates: [], replayed: true };
     return { borrower: await this.get(p, id, false, meta), possible_duplicates: possible };
+  }
+
+  /** Non-PII facts other modules need about a borrower (applications). Throws 404 if missing or erased. */
+  async snapshot(p: Principal, id: string): Promise<{ id: string; displayName: string; district: string | null; kycStatus: Row['kycStatus']; branchId: string | null; status: Row['status'] }> {
+    return withTenant(this.db, p.tenantId, async (tx) => {
+      const r = await this.load(tx, id);
+      return { id: r.id, displayName: r.displayName, district: r.district, kycStatus: r.kycStatus, branchId: r.branchId, status: r.status };
+    });
+  }
+
+  /** Display names for borrower ids (read models in other modules). */
+  async names(p: Principal, ids: string[]): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const rows = await withTenant(this.db, p.tenantId, (tx) => tx.select({ id: borrowers.id, name: borrowers.displayName }).from(borrowers).where(inArray(borrowers.id, [...new Set(ids)])));
+    return new Map(rows.map((r) => [r.id, r.name]));
   }
 
   /** Field-app pull: borrowers assigned to this officer with change_seq after the cursor, oldest change first. */

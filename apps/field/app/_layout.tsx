@@ -19,6 +19,7 @@ export default function RootLayout() {
         <Stack.Screen name="login" options={{ title: 'LendGrid Field', headerBackVisible: false }} />
         <Stack.Screen name="borrower/new" options={{ title: 'New borrower' }} />
         <Stack.Screen name="borrower/[id]" options={{ title: 'Borrower' }} />
+        <Stack.Screen name="application/new" options={{ title: 'New application' }} />
       </Stack>
     </>
   );

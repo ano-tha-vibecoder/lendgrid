@@ -1,0 +1,139 @@
+import { z } from 'zod';
+import { ApplicantInput, OVERRIDE_REASONS } from './decisioning.js';
+import { Decimal } from './products.js';
+
+/**
+ * Form answers for scoring (form_version "trader-v1"): the scorecard's applicant inputs, minus what the
+ * server fills in from the borrower and product (name, location, amount, term, rate, fee).
+ */
+export const ApplicationForm = ApplicantInput.omit({ name: true, loc: true, amount: true, term: true, rate: true, fee: true });
+export type ApplicationForm = z.infer<typeof ApplicationForm>;
+export const APPLICATION_FORM_VERSION = 'trader-v1';
+
+export const APPLICATION_STATES = ['DRAFT', 'SUBMITTED', 'IN_VERIFICATION', 'IN_REVIEW', 'APPROVED', 'DECLINED', 'REFERRED', 'WITHDRAWN'] as const;
+export type ApplicationState = (typeof APPLICATION_STATES)[number];
+
+/** Codes stored on every decline; shown to the borrower and used in fairness monitoring (docs/02 §6.1 D). */
+export const DECLINE_REASONS = {
+  LOW_AFFORDABILITY: 'Repayments would be too high for the income we could verify',
+  INSUFFICIENT_INCOME_EVIDENCE: 'Not enough evidence of income',
+  ADVERSE_CREDIT_HISTORY: 'Recent repayment problems on other loans',
+  OVER_INDEBTED: 'Too much existing debt',
+  KYC_NOT_VERIFIED: 'Identity could not be verified',
+  INCOMPLETE_DOCUMENTS: 'Required documents missing or not acceptable',
+  POLICY_KNOCKOUT: 'Does not meet the product rules',
+  SUSPECTED_FRAUD: 'Information could not be confirmed',
+  OTHER: 'Other (explained in the note)',
+} as const;
+export type DeclineReason = keyof typeof DECLINE_REASONS;
+const DeclineReasonCode = z.enum(Object.keys(DECLINE_REASONS) as [DeclineReason, ...DeclineReason[]]);
+
+export const ApplicationCreateRequest = z.object({
+  borrower_id: z.uuid(),
+  product_id: z.uuid(),
+  amount: Decimal,
+  /** In the product's term unit. */
+  term: z.number().int().min(1).max(520),
+  purpose: z.string().trim().min(3, 'Say what the loan is for').max(300),
+  form: ApplicationForm,
+});
+export type ApplicationCreateRequest = z.infer<typeof ApplicationCreateRequest>;
+
+/** Draft edits (If-Match). The form is replaced as a whole, so its defaults are intended. */
+export const ApplicationPatchRequest = z
+  .object({ amount: Decimal, term: z.number().int().min(1).max(520), purpose: z.string().trim().min(3).max(300), form: ApplicationForm })
+  .partial()
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, 'Nothing to change');
+export type ApplicationPatchRequest = z.infer<typeof ApplicationPatchRequest>;
+
+export const DocumentReviewRequest = z.object({
+  status: z.enum(['verified', 'rejected']),
+  /** The borrower file checked; defaults to the latest uploaded file of this kind. */
+  file_id: z.uuid().nullable().default(null),
+  note: z.string().trim().max(500).default(''),
+});
+export type DocumentReviewRequest = z.infer<typeof DocumentReviewRequest>;
+
+export const ApplicationDecisionRequest = z
+  .object({
+    decision: z.enum(['approve', 'decline', 'refer']),
+    /** Approved amount and term; default to what was requested. */
+    amount: Decimal.optional(),
+    term: z.number().int().min(1).max(520).optional(),
+    decline_reasons: z.array(DeclineReasonCode).max(5).default([]),
+    /** Needed when the decision differs from the scorecard (an override). */
+    override_reason_category: z.enum(OVERRIDE_REASONS).nullable().default(null),
+    note: z.string().trim().max(2000).default(''),
+  })
+  .refine((d) => d.decision !== 'decline' || d.decline_reasons.length > 0, { path: ['decline_reasons'], message: 'Choose at least one reason' })
+  .refine((d) => !d.decline_reasons.includes('OTHER') || d.note.length >= 10, { path: ['note'], message: 'Explain the "Other" reason' });
+export type ApplicationDecisionRequest = z.infer<typeof ApplicationDecisionRequest>;
+
+/** Second pair of eyes on an approval that needed sign-off (override against a decline, or above the affordable cap). */
+export const ApplicationSignoffRequest = z
+  .object({
+    approved: z.boolean(),
+    note: z.string().trim().max(1000).default(''),
+    /** Required when refusing: the application is declined. */
+    decline_reasons: z.array(DeclineReasonCode).max(5).default([]),
+  })
+  .refine((d) => d.approved || d.decline_reasons.length > 0, { path: ['decline_reasons'], message: 'Choose at least one reason for refusing' });
+export type ApplicationSignoffRequest = z.infer<typeof ApplicationSignoffRequest>;
+
+export const ApplicationListQuery = z.object({
+  state: z.enum(APPLICATION_STATES).optional(),
+  borrower_id: z.uuid().optional(),
+  /** Review queue: oldest state change first (SLA order). Default: newest first. */
+  sort: z.enum(['sla', 'recent']).default('recent'),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+export type ApplicationListQuery = z.infer<typeof ApplicationListQuery>;
+
+export interface ApplicationDocumentDto {
+  id: string;
+  kind: string;
+  file_id: string | null;
+  status: 'pending' | 'verified' | 'rejected';
+  note: string;
+  verified_by: string | null;
+  verified_at: string | null;
+}
+
+export interface ApplicationSummaryDto {
+  id: string;
+  state: ApplicationState;
+  borrower: { id: string; display_name: string };
+  product: { id: string; code: string; version: number; name: string };
+  currency: 'USD' | 'ZWG';
+  requested_amount: string;
+  requested_term: number;
+  term_unit: 'day' | 'week' | 'month';
+  officer: { id: string; name: string };
+  state_changed_at: string;
+  created_at: string;
+}
+
+export interface ApplicationDto extends ApplicationSummaryDto {
+  purpose: string;
+  form: Record<string, unknown>;
+  form_version: string;
+  revision: number;
+  source: string;
+  submitted_at: string | null;
+  verified_at: string | null;
+  documents: ApplicationDocumentDto[];
+  score: { score_run_id: string; score: number; band: string; recommendation: 'approve' | 'refer' | 'decline'; limit: string; scorecard_version: string; reasons_against: string[] } | null;
+  decision: {
+    decision: 'approved' | 'declined' | 'referred';
+    approved_amount: string | null;
+    approved_term: number | null;
+    decline_reasons: { code: string; text: string }[];
+    decided_by: string | null;
+    decided_at: string | null;
+    is_override: boolean;
+    needs_signoff: boolean;
+  } | null;
+  /** Things that must happen before the next step, in plain words (empty when ready). */
+  blockers: string[];
+}

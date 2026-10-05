@@ -54,5 +54,5 @@ class DecisioningController {
   }
 }
 
-@Module({ imports: [AuditModule], controllers: [DecisioningController], providers: [DecisioningService] })
+@Module({ imports: [AuditModule], controllers: [DecisioningController], providers: [DecisioningService], exports: [DecisioningService] })
 export class DecisioningModule {}

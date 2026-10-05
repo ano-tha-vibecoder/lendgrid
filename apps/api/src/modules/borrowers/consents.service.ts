@@ -34,6 +34,17 @@ export class ConsentsService {
   }
 
   /** `clientId` (field app): re-sending the same capture is a no-op that returns the original record. */
+  /** The active consent record for a purpose (latest record, granted, not revoked), or null. */
+  async activeConsent(tx: Tx, borrowerId: string, purpose: ConsentPurpose): Promise<{ id: string; textVersion: string } | null> {
+    const [latest] = await tx
+      .select({ id: consents.id, granted: consents.granted, revokedAt: consents.revokedAt, textVersion: consents.textVersion })
+      .from(consents)
+      .where(and(eq(consents.borrowerId, borrowerId), eq(consents.purpose, purpose)))
+      .orderBy(desc(consents.capturedAt))
+      .limit(1);
+    return latest && latest.granted && latest.revokedAt === null ? { id: latest.id, textVersion: latest.textVersion } : null;
+  }
+
   async capture(tx: Tx, p: Principal, borrowerId: string, body: ConsentCaptureRequest, meta: RequestMeta, clientId?: string): Promise<string> {
     if (clientId) {
       const [existing] = await tx.select({ borrowerId: consents.borrowerId }).from(consents).where(eq(consents.id, clientId));

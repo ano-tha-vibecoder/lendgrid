@@ -10,6 +10,7 @@ import { CoreModule } from './common/core.module.js';
 import type { Database } from './common/database.js';
 import { JsonLogger, requestLogging } from './common/logging.js';
 import { ProblemFilter } from './common/problem.filter.js';
+import { ApplicationsModule } from './modules/applications/index.js';
 import { AuditModule } from './modules/audit/index.js';
 import { BorrowersModule } from './modules/borrowers/index.js';
 import { DecisioningModule } from './modules/decisioning/index.js';
@@ -26,7 +27,7 @@ class AppModule {
   static forRoot(config: AppConfig, database: Database, redis: Redis | null): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forRoot(config, database, redis), TenancyModule, AuditModule, IdentityModule, HealthModule, DecisioningModule, LedgerModule, ProductsModule, FilesModule, BorrowersModule, SyncModule],
+      imports: [CoreModule.forRoot(config, database, redis), TenancyModule, AuditModule, IdentityModule, HealthModule, DecisioningModule, LedgerModule, ProductsModule, FilesModule, BorrowersModule, ApplicationsModule, SyncModule],
     };
   }
 }

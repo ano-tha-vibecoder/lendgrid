@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Module, Post, Query } from '@nestjs/co
 import { SyncPullQuery, SyncPushRequest, type SyncPullResponse, type SyncPushResponse } from '@lendgrid/schemas';
 import { ZodPipe } from '../../common/zod.pipe.js';
 import type { RequestMeta } from '../audit/index.js';
+import { ApplicationsModule } from '../applications/index.js';
 import { BorrowersModule } from '../borrowers/index.js';
 import { CurrentPrincipal, IdentityModule, ReqMeta, RequirePermission, type Principal } from '../identity/index.js';
 import { ProductsModule } from '../products/index.js';
@@ -26,5 +27,5 @@ class SyncController {
   }
 }
 
-@Module({ imports: [IdentityModule, BorrowersModule, ProductsModule], controllers: [SyncController], providers: [SyncService] })
+@Module({ imports: [IdentityModule, BorrowersModule, ProductsModule, ApplicationsModule], controllers: [SyncController], providers: [SyncService] })
 export class SyncModule {}

@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
-import type { BorrowerDto, ConsentPurpose, FileUrlResponse } from '@lendgrid/schemas';
+import type { ApplicationSummaryDto, BorrowerDto, ConsentPurpose, FileUrlResponse } from '@lendgrid/schemas';
+import { StatePill } from '@/components/applications/state-pill';
 import { useSession } from '@/components/app-shell';
 import { Flag, KycPill } from '@/components/borrowers/kyc-pill';
 import { Alert, Spinner } from '@/components/ui';
@@ -83,11 +84,18 @@ export default function BorrowerPage() {
             {b.assigned_officer ? ` · officer ${b.assigned_officer.name}` : ''}
           </p>
         </div>
-        {can('borrower.view_pii') && !b.pii_visible ? (
-          <button type="button" onClick={() => run('reveal', async () => void (await load(true)))} className="h-10 rounded-xl border border-line-strong px-4 text-sm font-semibold hover:bg-canvas">
-            Show full ID and phone
-          </button>
-        ) : null}
+        <div className="flex flex-wrap gap-2">
+          {can('borrower.view_pii') && !b.pii_visible ? (
+            <button type="button" onClick={() => run('reveal', async () => void (await load(true)))} className="h-10 rounded-xl border border-line-strong px-4 text-sm font-semibold hover:bg-canvas">
+              Show full ID and phone
+            </button>
+          ) : null}
+          {can('application.write') && b.type !== 'group' ? (
+            <Link href={`/applications/new?borrower=${b.id}`} className="inline-flex h-10 items-center rounded-xl bg-forest-800 px-4 text-sm font-semibold text-white hover:bg-forest-700">
+              New application
+            </Link>
+          ) : null}
+        </div>
       </div>
 
       <div className="mt-4 space-y-3">
@@ -222,12 +230,36 @@ export default function BorrowerPage() {
             </ul>
           </Panel>
 
+          {can('application.read') ? <BorrowerApplications borrowerId={b.id} /> : null}
+
           <Panel title="Photos and documents">
             <Photos borrower={b} canWrite={canWrite} onChange={() => load(b.pii_visible)} />
           </Panel>
         </div>
       </div>
     </>
+  );
+}
+
+function BorrowerApplications({ borrowerId }: { borrowerId: string }) {
+  const { call } = useSession();
+  const [apps, setApps] = useState<ApplicationSummaryDto[] | null>(null);
+  useEffect(() => {
+    void call<{ data: ApplicationSummaryDto[] }>(`/applications?borrower_id=${borrowerId}`).then((r) => setApps(r.data)).catch(() => setApps([]));
+  }, [call, borrowerId]);
+  return (
+    <Panel title="Applications">
+      {!apps ? <Spinner /> : apps.length === 0 ? <p className="text-sm text-muted">None yet.</p> : (
+        <ul className="divide-y divide-line text-sm">
+          {apps.map((a) => (
+            <li key={a.id} className="flex items-center justify-between gap-2 py-2">
+              <Link href={`/applications/${a.id}`} className="font-semibold hover:underline">{formatMoney(a.requested_amount, a.currency)} · {a.product.name}</Link>
+              <StatePill state={a.state} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
   );
 }
 
