@@ -115,6 +115,23 @@ export class FilesService {
     if (!fileUsable(r)) throw new AppError(409, 'FILE_NOT_READY', 'The evidence file has not finished uploading');
   }
 
+  /**
+   * The bytes of a usable file of this owner and kind, for the module that owns it (e.g. statements). Re-checks the
+   * SHA-256 recorded at upload, so what is analysed is exactly what was scanned.
+   */
+  async readUsable(tenantId: string, fileId: string, owner: { type: Row['ownerType']; id: string; kind: string; mime: string }): Promise<Buffer> {
+    const row = await withTenant(this.db, tenantId, async (tx) => {
+      const [r] = await tx.select().from(files).where(eq(files.id, fileId));
+      return r;
+    });
+    if (!row || row.ownerType !== owner.type || row.ownerId !== owner.id) throw new AppError(422, 'VALIDATION_FAILED', 'File not found for this borrower');
+    if (row.kind !== owner.kind || row.mime !== owner.mime) throw new AppError(422, 'VALIDATION_FAILED', `Expected a ${owner.kind} file (${owner.mime})`);
+    if (!fileUsable(row)) throw new AppError(409, 'FILE_NOT_READY', 'The file has not finished uploading or failed its checks');
+    const data = await this.storage.read(row.storageKey);
+    if (!createHash('sha256').update(data).digest().equals(Buffer.from(row.sha256))) throw new AppError(409, 'FILE_CHANGED', 'The stored file no longer matches its upload checksum');
+    return data;
+  }
+
   async listFor(tx: Tx, ownerType: Row['ownerType'], ownerId: string): Promise<Row[]> {
     return tx.select().from(files).where(and(eq(files.ownerType, ownerType), eq(files.ownerId, ownerId)));
   }

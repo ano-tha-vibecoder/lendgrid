@@ -33,6 +33,12 @@ jobs:
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
+      - uses: astral-sh/setup-uv@v6
+        with:
+          working-directory: services/scoring
+      - name: Statement service tests (Python)
+        working-directory: services/scoring
+        run: uv sync --frozen && uv run pytest -q
       - name: Field app bundles (Metro, Android, no device needed)
         run: pnpm --filter @lendgrid/field exec expo export --platform android --output-dir /tmp/field-export
         env:
@@ -143,6 +149,7 @@ jobs:
           repo=$(echo "ghcr.io/${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           echo "api=$repo/lendgrid-api:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           echo "web=$repo/lendgrid-web:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "scoring=$repo/lendgrid-scoring:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
       - name: API image
         uses: docker/build-push-action@v6
         with:
@@ -163,6 +170,16 @@ jobs:
           tags: ${{ steps.names.outputs.web }}
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web
+      - name: Scoring image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/scoring.Dockerfile
+          push: ${{ github.event_name == 'push' }}
+          load: ${{ github.event_name != 'push' }}
+          tags: ${{ steps.names.outputs.scoring }}
+          cache-from: type=gha,scope=scoring
+          cache-to: type=gha,mode=max,scope=scoring
       - name: Images start
         if: github.event_name != 'push'
         run: |
@@ -170,3 +187,6 @@ jobs:
           docker run -d --name web -p 3000:3000 ${{ steps.names.outputs.web }}
           for i in $(seq 1 20); do curl -sf -o /dev/null localhost:3000/login && break; sleep 1; done
           curl -sfI localhost:3000/login | grep -i '^content-security-policy: .*nonce-'
+          docker run -d --name scoring -e SCORING_TOKEN=ci -p 8000:8000 ${{ steps.names.outputs.scoring }}
+          for i in $(seq 1 20); do curl -sf localhost:8000/v1/health && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8000/v1/statements/parse)" = 401

@@ -144,6 +144,10 @@ export default function ApplicationPage() {
               {a.score.reasons_against.length ? (
                 <ul className="mt-2 list-disc pl-5 text-sm text-ink-soft">{a.score.reasons_against.map((r) => <li key={r}>{r}</li>)}</ul>
               ) : null}
+              <p className="mt-2 text-sm text-ink-soft">
+                {a.score.statement ? `Statement used (${a.score.statement.level} quality).` : 'Scored without a statement: income rests on the field check and the applicant’s claim.'}
+              </p>
+              {a.score.warnings.length ? <ul className="mt-2 list-disc pl-5 text-sm text-warn">{a.score.warnings.map((w) => <li key={w}>{w}</li>)}</ul> : null}
               {a.score.scorecard_recommendation !== a.score.recommendation ? (
                 <p className="mt-2 text-sm text-ink-soft">The scorecard alone recommends <strong>{a.score.scorecard_recommendation}</strong>; the policy rules below changed it.</p>
               ) : null}

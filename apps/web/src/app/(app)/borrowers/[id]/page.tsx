@@ -10,6 +10,7 @@ import { Flag, KycPill } from '@/components/borrowers/kyc-pill';
 import { Alert, Spinner } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { formatDate, formatMoney } from '@/lib/format';
+import { StatementsPanel } from '@/components/borrowers/statements-panel';
 import { uploadBorrowerFile } from '@/lib/upload';
 
 /**
@@ -231,6 +232,8 @@ export default function BorrowerPage() {
           </Panel>
 
           {can('application.read') ? <BorrowerApplications borrowerId={b.id} /> : null}
+
+          <StatementsPanel borrower={b} canWrite={canWrite} />
 
           <Panel title="Photos and documents">
             <Photos borrower={b} canWrite={canWrite} onChange={() => load(b.pii_visible)} />

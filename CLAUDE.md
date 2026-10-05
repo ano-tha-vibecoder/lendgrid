@@ -48,7 +48,7 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 - Keep PRs small; update docs when behaviour changes.
 
 ## First tasks (Sprint 0/1)
-1. [partial] Scaffold the monorepo per `docs/03-ARCHITECTURE.md` §3: `apps/api`, `apps/web`, `apps/field` and the packages exist; `services/scoring` and the BullMQ worker do not yet.
+1. [partial] Scaffold the monorepo per `docs/03-ARCHITECTURE.md` §3: `apps/api`, `apps/web`, `apps/field`, `services/scoring` and the packages exist; the BullMQ worker does not yet.
 2. [done] `packages/money` (Money type, parse/format, allocate-by-ratio with remainder handling).
 3. [done] `packages/loan-engine`: `generateSchedule`, `computeAPR`, `allocatePayment`. Partner fixtures go in `docs/fixtures/partner-schedules/` (format in its README); none exist yet.
 4. [done] Schema for §1 (tenancy/identity) + RLS helper + `pnpm test:rls`.
@@ -59,6 +59,7 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 9. [done] Field app + offline sync (S4): migration `0006_field_sync.sql` (device revoke/wipe columns, `sync_mutations` idempotency ledger), `/devices` (register, list, wipe, revoke, wipe-confirm) in identity, `apps/api/src/modules/sync` (`POST /sync/push`, `GET /sync/pull`), `packages/sync-client` (outbox engine, memory store, fetch transport), `apps/field` (Expo SDK 57: login, encrypted SQLite outbox, offline borrower + consent + GPS + photo capture, auto-sync), web `/devices`. Offline applications come with S5. Not yet run on a physical phone.
 10. [done] Origination (S5): migration `0007_applications.sql` (applications with a DB transition guard, frozen terms after submit, decline-reason and maker≠checker CHECKs; application_documents checklist; score_runs.application_id), `apps/api/src/modules/applications` (create/patch with If-Match, submit, verification start/documents/complete-and-score, decide with approval limits, refer, sign-off, withdraw, SLA queue), sync mutations `application.create`/`application.submit`, web `/applications`, `/applications/new`, `/applications/[id]`, field app offline application form. ZiG applications stop before scoring (USD-only scorecard).
 11. [partial] Scoring v1 (S6): policy rule DSL in `packages/scoring/src/policy.ts` (parsed, never eval'd; `DEFAULT_POLICY_RULES` + per-product `policy.rules` validated on save), applied after the scorecard at `completeVerification` (stricter only; decline → limit 0); rules + facts stored in the encrypted score-run inputs; `GET /applications/:id/replay`; web policy panel, replay button and product rules editor. The FastAPI statement service moves to S7.
+12. [partial] Statement analyser (S7): `services/scoring` (FastAPI; `ecocash` + `generic_table` parsers, document tamper checks, `scripts/accuracy.py` for real samples kept in `.data/statement-samples`), migration `0008_statements.sql` (append-only statements, rows AES-GCM encrypted, score_runs.statement_id), `apps/api/src/modules/statements` (`POST/GET /borrowers/:id/statements`, `GET /statements/:id`; consent-gated; categorisation and features via packages/scoring), the latest parsed statement used at scoring, web statement panel on the borrower page. Verified on one real EcoCash statement; no ground-truth CSV or second format yet.
 
 ## Scoring conventions
 - `packages/scoring` and `LendGrid-demo/src/lib/{scorecard,scoring,statement,counterfactual}.ts` must stay identical in behaviour. Change both, and keep both parity tests green.
@@ -98,6 +99,12 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 - Facts a rule may read are listed once in `FACT_TYPES` (`packages/scoring/src/policy.ts`); add a fact there and compute it in `ApplicationsService.scoreApplication`. Never let a rule reach anything else.
 - Policy only makes a recommendation stricter (`applyPolicy`, property-tested). `finalOutcome` in decisioning is shared by score and replay; change them together or replays will differ.
 - Score runs store the exact rules and facts used. Changing `DEFAULT_POLICY_RULES` affects new runs only; old runs still replay against their stored rules.
+
+## Statement conventions
+- Real statements never enter the repo, tests or logs. Tests use synthetic PDFs (`services/scoring/tests/fake_statements.py`); real samples live in the git-ignored `.data/statement-samples` and are measured with `scripts/accuracy.py`, which prints counts only.
+- The Python service only extracts rows and checks the file; categorisation and features stay in `packages/scoring` (one implementation, the scorecard's). Parsers write descriptions from the wallet holder's point of view so the shared categoriser reads them.
+- Bump a parser's `version` whenever its output for the same file could change; the version is stored with each analysis.
+- The API returns derived figures only. Rows (PII) are decrypted only to score, inside the scoring transaction.
 
 ## Origination conventions
 - Transitions are explicit service commands (`ApplicationsService.submit / startVerification / completeVerification / decide / signoff / withdraw`); the DB trigger `lendgrid_guard_application_update` refuses anything else, so add a state there and in `APPLICATION_STATES` together.

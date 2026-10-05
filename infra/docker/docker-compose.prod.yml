@@ -44,6 +44,8 @@ services:
       S3_SECRET_ACCESS_KEY: ${MINIO_PASSWORD:?}
       CLAMAV_HOST: clamav
       SMS_PROVIDER: none
+      SCORING_URL: http://scoring:8000
+      SCORING_TOKEN: ${SCORING_TOKEN:?}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/v1/health/ready"]
       interval: 15s
@@ -54,6 +56,16 @@ services:
       redis: { condition: service_healthy }
       minio: { condition: service_healthy }
       clamav: { condition: service_healthy }
+      scoring: { condition: service_healthy }
+
+  # Statement extraction (Python). Internal only: no ports, reachable from the API over the compose network.
+  scoring:
+    image: ${SCORING_IMAGE:?set SCORING_IMAGE}
+    restart: unless-stopped
+    environment:
+      SCORING_TOKEN: ${SCORING_TOKEN:?}
+    read_only: true
+    tmpfs: [/tmp]
 
   # Runs pending migrations as the schema owner, then exits. The API starts only if it succeeds.
   migrate:

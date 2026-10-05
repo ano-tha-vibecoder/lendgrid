@@ -17,6 +17,7 @@ import { BorrowersService, ConsentsService } from '../borrowers/index.js';
 import { DecisioningService } from '../decisioning/index.js';
 import { fileUsable, FilesService } from '../files/index.js';
 import { approvalLimit, userNames, type Principal } from '../identity/index.js';
+import { StatementsService } from '../statements/index.js';
 import { ProductsService } from '../products/index.js';
 
 type Row = typeof applications.$inferSelect;
@@ -64,6 +65,7 @@ export class ApplicationsService {
     private readonly files: FilesService,
     private readonly products: ProductsService,
     private readonly decisioning: DecisioningService,
+    private readonly statements: StatementsService,
   ) {}
 
   async create(p: Principal, body: ApplicationCreateRequest, meta: RequestMeta, opts: { id?: string; source?: 'field' | 'branch' } = {}): Promise<ApplicationDto & { replayed?: boolean }> {
@@ -322,6 +324,8 @@ export class ApplicationsService {
             score_run_id: run.id, score: run.score, band: run.band, recommendation: run.recommendation,
             limit: toDecimalString(money(BigInt(Math.round(run.limit * 100)), 'USD')), scorecard_version: run.scorecard_version,
             reasons_against: (run.result.reasons_against as string[] | undefined) ?? [],
+            warnings: (run.result.warnings as string[] | undefined) ?? [],
+            statement: (run.result.statement_quality as { level: 'good' | 'fair' | 'poor'; issues: string[] } | null | undefined) ?? null,
             scorecard_recommendation: (run.result.scorecard_recommendation as 'approve' | 'refer' | 'decline' | undefined) ?? run.recommendation,
             policy: policyDto(run.result.policy),
           }
@@ -364,8 +368,10 @@ export class ApplicationsService {
       if (err instanceof ScorecardCurrencyError) throw new AppError(422, 'SCORING_CURRENCY_UNSUPPORTED', err.message);
       throw err;
     }
-    const { bureau, declined } = await withTenant(this.db, p.tenantId, async (tx) => ({
+    const { bureau, declined, statement } = await withTenant(this.db, p.tenantId, async (tx) => ({
       bureau: await this.consents.activeConsent(tx, row.borrowerId, 'credit_bureau_check'),
+      // The latest parsed statement, only while statement-analysis consent is active (CLAUDE.md rule 8).
+      statement: await this.statements.latestForScoring(tx, p.tenantId, row.borrowerId),
       declined: (
         await tx
           .select({ id: applications.id })
@@ -397,9 +403,11 @@ export class ApplicationsService {
       applicant_ref: row.id,
       applicant: { ...row.data, ...loan, name: borrower.displayName, loc: borrower.district ?? '' },
       consent: { given: bureau !== null, version: bureau?.textVersion ?? 'none' },
-      statement: null,
+      statement: statement ? { rows: statement.rows, skipped: statement.skipped, doc_flags: statement.docFlags } : null,
     });
-    return this.decisioning.score(p, request, meta, { applicationId: row.id, policy: { rules, facts } });
+    return this.decisioning.score(p, request, meta, {
+      applicationId: row.id, policy: { rules, facts }, ...(statement ? { statementId: statement.id, statementConsent: true } : {}),
+    });
   }
 
   private async verificationBlockers(p: Principal, row: Row): Promise<string[]> {

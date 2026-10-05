@@ -106,14 +106,18 @@ export class DecisioningService {
     private readonly audit: AuditService,
   ) {}
 
-  /** `link.applicationId` links the run to an application (the applications module passes server-checked consent). */
+  /**
+   * `link.applicationId` links the run to an application. The applications module checks consent on the server:
+   * `statementConsent` is its statement_analysis check, separate from `body.consent` (the bureau check).
+   */
   async score(
-    p: Principal, body: ScoreRunRequest, meta: RequestMeta, link: { applicationId?: string; policy?: { rules: PolicyRule[]; facts: Facts } } = {},
+    p: Principal, body: ScoreRunRequest, meta: RequestMeta,
+    link: { applicationId?: string; policy?: { rules: PolicyRule[]; facts: Facts }; statementId?: string; statementConsent?: boolean } = {},
   ): Promise<ScoreRunDto> {
     const card = SCORECARDS[body.scorecard_version ?? CHAMPION.version];
     if (!card) throw new AppError(422, 'SCORECARD_UNKNOWN', 'Unknown scorecard version', `Available: ${Object.keys(SCORECARDS).join(', ')}`);
     // Consent gate (CLAUDE.md rule 8): no consent, no statement analysis and no bureau data.
-    if (!body.consent.given && body.statement) throw new AppError(422, 'CONSENT_REQUIRED', 'Consent is required to analyse a statement');
+    if (!(link.statementConsent ?? body.consent.given) && body.statement) throw new AppError(422, 'CONSENT_REQUIRED', 'Consent is required to analyse a statement');
     const applicant: Applicant = { ...BLANK_APPLICANT, ...body.applicant, ...(body.consent.given ? {} : { bureau: 'nofile' as const }) };
     const rows = body.statement?.rows ?? null;
     const opts = {
@@ -137,6 +141,7 @@ export class DecisioningService {
           limitMinor: toMinor(final.limit), maxAffordableMinor: toMinor(Math.floor(a.maxAmt * 100) / 100),
           inputErrors: a.inputIssues.filter((i) => i.level === 'error').length, result, createdBy: p.userId,
           applicationId: link.applicationId ?? null,
+          statementId: link.statementId ?? null,
         })
         .returning();
       await this.audit.record(tx, {
