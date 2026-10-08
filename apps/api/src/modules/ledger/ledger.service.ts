@@ -161,6 +161,16 @@ export class LedgerService {
     return { currency, as_of: asOf, rows, totals: { debits: dec(totalDebits), credits: dec(totalCredits) }, balanced: totalDebits === totalCredits };
   }
 
+  /** Debits minus credits on one chart account for one loan's sub-ledger (e.g. principal still owed). */
+  async loanBalance(tx: Tx, loanId: string, code: string): Promise<bigint> {
+    const [row] = await tx
+      .select({ balance: sql<string>`coalesce(sum(${journalLines.debitMinor} - ${journalLines.creditMinor}), 0)::text` })
+      .from(journalLines)
+      .innerJoin(ledgerAccounts, eq(ledgerAccounts.id, journalLines.accountId))
+      .where(and(eq(journalLines.loanId, loanId), eq(ledgerAccounts.code, code)));
+    return BigInt(row?.balance ?? '0');
+  }
+
   async entries(tx: Tx, filter: { loanId?: string; limit: number }): Promise<JournalEntryDto[]> {
     const rows = await tx
       .select()

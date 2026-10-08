@@ -267,6 +267,20 @@ export class ApplicationsService {
     return this.get(p, id);
   }
 
+  /** The approved terms a loan offer is made from (loans module). Only an APPROVED application has them. */
+  async approvedForLoan(p: Principal, id: string): Promise<{
+    id: string; borrowerId: string; productId: string; branchId: string | null; officerId: string; currency: 'USD' | 'ZWG'; amountMinor: bigint; term: number;
+  }> {
+    const row = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, id));
+    if (row.state !== 'APPROVED' || row.approvedAmountMinor === null || row.approvedTerm === null) {
+      throw new AppError(409, 'INVALID_STATE', 'Only an approved application can be offered', `This application is ${row.state}.`);
+    }
+    return {
+      id: row.id, borrowerId: row.borrowerId, productId: row.productId, branchId: row.branchId, officerId: row.officerId,
+      currency: row.currency as 'USD' | 'ZWG', amountMinor: row.approvedAmountMinor, term: row.approvedTerm,
+    };
+  }
+
   /** Re-runs the application's score run from its stored inputs, scorecard version and policy (rule 9: replayable). */
   async replay(p: Principal, id: string): Promise<ReplayDto> {
     const row = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, id));

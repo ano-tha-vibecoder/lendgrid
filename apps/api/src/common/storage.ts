@@ -19,6 +19,8 @@ export interface ObjectStorage {
   /** Size in bytes, or null if the object does not exist. */
   size(key: string): Promise<number | null>;
   read(key: string): Promise<Buffer>;
+  /** Server-side write, for documents the platform generates (contracts). */
+  write(key: string, data: Buffer, mime: string): Promise<void>;
 }
 
 /** S3 or any S3-compatible store (MinIO locally). The SHA-256 is signed into the upload, so S3 itself refuses other bytes. */
@@ -57,6 +59,10 @@ export class S3Storage implements ObjectStorage {
   async read(key: string): Promise<Buffer> {
     const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
     return Buffer.from(await res.Body!.transformToByteArray());
+  }
+
+  async write(key: string, data: Buffer, mime: string): Promise<void> {
+    await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: data, ContentType: mime }));
   }
 }
 
@@ -103,7 +109,7 @@ export class LocalDiskStorage implements ObjectStorage {
     return readFile(this.path(key));
   }
 
-  async write(key: string, data: Buffer): Promise<void> {
+  async write(key: string, data: Buffer, _mime?: string): Promise<void> {
     const path = this.path(key);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(`${path}.partial`, data);

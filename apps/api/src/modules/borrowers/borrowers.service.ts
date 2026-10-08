@@ -119,6 +119,25 @@ export class BorrowersService implements OnModuleInit {
     });
   }
 
+  /** Where to send the borrower an SMS (offers, OTP): the number and whether it has been verified by OTP. */
+  async smsTarget(p: Principal, id: string): Promise<{ phoneE164: string | null; verified: boolean; displayName: string }> {
+    return withTenant(this.db, p.tenantId, async (tx) => {
+      const r = await this.load(tx, id);
+      return { phoneE164: r.phoneE164, verified: r.phoneVerifiedAt !== null, displayName: r.displayName };
+    });
+  }
+
+  /**
+   * The borrower as a contract party, inside the caller's transaction. Reads the full national ID, so it records
+   * the PII access in the same transaction (CLAUDE.md rule 7).
+   */
+  async contractParty(tx: Tx, p: Principal, id: string, meta?: RequestMeta): Promise<{ name: string; nationalId: string | null; address: string | null; phone: string | null }> {
+    const r = await this.load(tx, id);
+    const nationalId = r.nationalIdEnc ? formatNationalId(this.crypto.decrypt(r.nationalIdEnc, idAad(r.tenantId, r.id)).toString('utf8')) : null;
+    await this.audit.logPiiAccess(tx, { tenantId: p.tenantId, actorId: p.userId, entityType: 'borrower', entityId: id, fields: ['national_id', 'phone', 'address'], ...(meta ? { meta } : {}) });
+    return { name: r.displayName, nationalId, address: r.address, phone: r.phoneE164 };
+  }
+
   /** Display names for borrower ids (read models in other modules). */
   async names(p: Principal, ids: string[]): Promise<Map<string, string>> {
     if (!ids.length) return new Map();

@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { DECLINE_REASONS, OVERRIDE_REASONS, type ApplicationDto, type DeclineReason, type FileUrlResponse, type ReplayDto } from '@lendgrid/schemas';
+import { useParams, useRouter } from 'next/navigation';
+import { DECLINE_REASONS, OVERRIDE_REASONS, type ApplicationDto, type DeclineReason, type FileUrlResponse, type LoanSummaryDto, type ReplayDto } from '@lendgrid/schemas';
 import { useSession } from '@/components/app-shell';
 import { StatePill } from '@/components/applications/state-pill';
 import { Alert, Spinner } from '@/components/ui';
@@ -154,6 +154,8 @@ export default function ApplicationPage() {
             </Panel>
           ) : null}
 
+          {a.state === 'APPROVED' && can('loan.read') ? <OfferPanel appId={a.id} canOffer={can('loan.offer')} /> : null}
+
           {a.score?.policy ? <PolicyPanel policy={a.score.policy} /> : null}
           {a.score && can('application.read') ? <ReplayPanel appId={a.id} /> : null}
 
@@ -252,6 +254,43 @@ function SignoffPanel({ busy, amount, onSignoff }: { busy: boolean; amount: stri
         <Btn primary disabled={busy} onClick={() => onSignoff({ approved: true, note })}>Sign off</Btn>
         <Btn danger disabled={busy} onClick={() => onSignoff({ approved: false, note, decline_reasons: ['POLICY_KNOCKOUT'] })}>Refuse (declines)</Btn>
       </div>
+    </Panel>
+  );
+}
+
+/** Approved: make the loan offer (key facts + acceptance code by SMS), or go to the loan already made. */
+function OfferPanel({ appId, canOffer }: { appId: string; canOffer: boolean }) {
+  const { call } = useSession();
+  const router = useRouter();
+  const [loans, setLoans] = useState<LoanSummaryDto[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void call<{ data: LoanSummaryDto[] }>(`/loans?application_id=${appId}`).then((r) => setLoans(r.data)).catch(() => setLoans([]));
+  }, [call, appId]);
+  const live = loans?.find((l) => l.state !== 'CANCELLED');
+  const offer = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const loan = await call<{ id: string }>(`/applications/${appId}/offer`, { method: 'POST' });
+      router.push(`/loans/${loan.id}`);
+    } catch (e) {
+      setErr(e instanceof ApiError ? (e.problem.detail ? `${e.problem.title}. ${e.problem.detail}` : e.problem.title) : 'Could not make the offer');
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel title="Loan">
+      {!loans ? <Spinner /> : live ? (
+        <p className="text-sm">Loan <Link href={`/loans/${live.id}`} className="font-mono font-semibold text-forest-700 hover:underline">{live.loan_number}</Link> ({live.state.replace('_', ' ').toLowerCase()}).</p>
+      ) : canOffer ? (
+        <>
+          <p className="text-sm text-muted">Sends the borrower the key facts (amount paid out, schedule, total cost, APR) and a code to accept by SMS.</p>
+          {err ? <p className="mt-2 text-sm text-danger">{err}</p> : null}
+          <div className="mt-3"><Btn primary disabled={busy} onClick={() => void offer()}>Make the loan offer</Btn></div>
+        </>
+      ) : <p className="text-sm text-muted">Approved. A loan officer makes the offer.</p>}
     </Panel>
   );
 }

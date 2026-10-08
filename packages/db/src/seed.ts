@@ -22,6 +22,9 @@ import {
   groupMembers,
   journalEntries,
   journalLines,
+  loans,
+  installments,
+  disbursements,
   kycChecks,
   ledgerAccounts,
   loanProducts,
@@ -43,10 +46,11 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   'Branch Manager': [
     'role.read', 'borrower.read', 'borrower.write', 'application.read', 'application.approve', 'loan.read', 'report.read',
     'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'borrower.view_pii', 'device.manage', 'application.verify',
+    'loan.offer', 'loan.disburse.create',
   ],
   'Loan Officer': [
     'borrower.read', 'borrower.write', 'application.read', 'application.write', 'loan.read', 'application.score', 'application.decide',
-    'product.read',
+    'product.read', 'loan.offer',
   ],
   'Credit Analyst': [
     'borrower.read', 'borrower.view_pii', 'application.read', 'application.approve', 'loan.read',
@@ -267,6 +271,35 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
         { tenantId: t.id, entryId: reversalId, accountId: usd('DISBURSEMENT_CLEARING:BANK'), currency: 'USD', creditMinor: 1_000_000n },
         { tenantId: t.id, entryId: reversalId, accountId: usd('OWNER_EQUITY'), currency: 'USD', debitMinor: 1_000_000n },
       ]);
+
+      // A loan migrated from the lender's old book (no application): active, paid out in cash, with its schedule.
+      // The figures are illustrative seed data, not loan-engine output.
+      const loanId = newId();
+      await tx.insert(loans).values({
+        id: loanId, tenantId: t.id, branchId: branchIds[0]!, loanNumber: `${t.branchCodes[0]}-2026-SEED01`, borrowerId: traderId, productId: traderV1,
+        officerId, currency: 'USD', principalMinor: 20_000n, term: 4, termUnit: 'week', termsSnapshot: { seed: true }, offer: { seed: true },
+        aprBps: 0, state: 'ACTIVE', offeredBy: managerId, offerExpiresAt: new Date('2026-09-08T00:00:00Z'), acceptedAt: new Date('2026-09-01T08:00:00Z'),
+        acceptedRecordedBy: officerId, disbursedOn: '2026-09-01', maturityOn: '2026-09-29',
+      });
+      await tx.insert(installments).values(
+        [1, 2, 3, 4].map((seq) => ({
+          id: newId(), tenantId: t.id, loanId, seq, dueOn: `2026-09-${String(1 + seq * 7).padStart(2, '0')}`, principalDueMinor: 5_000n, interestDueMinor: 500n,
+        })),
+      );
+      const disbursementEntryId = newId();
+      await tx.insert(journalEntries).values({
+        id: disbursementEntryId, tenantId: t.id, entryType: 'DISBURSEMENT', effectiveOn: '2026-09-01', loanId, sourceType: 'seed',
+        memo: 'Seed: migrated loan paid out in cash', postedBy: managerId, idempotencyKey: 'seed:disbursement', fingerprint: 'seed',
+      });
+      await tx.insert(journalLines).values([
+        { tenantId: t.id, entryId: disbursementEntryId, accountId: usd('LOAN_PRINCIPAL_RECEIVABLE'), loanId, currency: 'USD', debitMinor: 20_000n },
+        { tenantId: t.id, entryId: disbursementEntryId, accountId: usd('DISBURSEMENT_CLEARING:CASH'), loanId, currency: 'USD', creditMinor: 20_000n },
+      ]);
+      await tx.insert(disbursements).values({
+        id: newId(), tenantId: t.id, loanId, channel: 'cash', amountMinor: 20_000n, currency: 'USD', status: 'confirmed', idempotencyKey: 'seed:disbursement',
+        makerId: managerId, checkerId: adminId, approvedAt: new Date('2026-09-01T09:00:00Z'), providerRef: 'CASH-SEED-01', confirmedAt: new Date('2026-09-01T09:30:00Z'),
+        confirmedBy: managerId, journalEntryId: disbursementEntryId,
+      });
     });
   }
 }

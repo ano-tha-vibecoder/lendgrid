@@ -7,6 +7,7 @@ import { DATABASE, DB, type Database } from './database.js';
 import { MemoryRateLimiter, RateLimiter, RedisRateLimiter } from './rate-limiter.js';
 import { REDIS } from './redis.js';
 import { ConsoleSmsSender, SMS_SENDER, UnavailableSmsSender } from './sms.js';
+import { PAYOUT_PROVIDER, SimulatedPayoutProvider, UnavailablePayoutProvider } from './payout-provider.js';
 import { HttpStatementExtractor, STATEMENT_EXTRACTOR, UnconfiguredExtractor } from './statement-extractor.js';
 import { LocalDiskStorage, OBJECT_STORAGE, S3Storage, type ObjectStorage } from './storage.js';
 import { ClamdScanner, NoopScanner, VIRUS_SCANNER } from './virus-scan.js';
@@ -45,11 +46,16 @@ export class CoreModule {
         { provide: VIRUS_SCANNER, useValue: config.CLAMAV_HOST ? new ClamdScanner(config.CLAMAV_HOST, config.CLAMAV_PORT) : new NoopScanner() },
         { provide: SMS_SENDER, useValue: sms },
         {
+          provide: PAYOUT_PROVIDER,
+          useValue:
+            (config.PAYOUT_PROVIDER ?? (config.NODE_ENV === 'production' ? 'none' : 'simulator')) === 'simulator' ? new SimulatedPayoutProvider() : new UnavailablePayoutProvider(),
+        },
+        {
           provide: STATEMENT_EXTRACTOR,
           useValue: config.SCORING_URL ? new HttpStatementExtractor(config.SCORING_URL, config.SCORING_TOKEN!) : new UnconfiguredExtractor(),
         },
       ],
-      exports: [APP_CONFIG, DB, DATABASE, REDIS, CryptoService, RateLimiter, OBJECT_STORAGE, VIRUS_SCANNER, SMS_SENDER, STATEMENT_EXTRACTOR],
+      exports: [APP_CONFIG, DB, DATABASE, REDIS, CryptoService, RateLimiter, OBJECT_STORAGE, VIRUS_SCANNER, SMS_SENDER, STATEMENT_EXTRACTOR, PAYOUT_PROVIDER],
     };
   }
 }

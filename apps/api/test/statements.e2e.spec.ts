@@ -138,7 +138,7 @@ describe('statement analysis', () => {
     expect(res.body.insights.by_category.map((c: { category: string }) => c.category)).toEqual(['business_in', 'supplier']);
     expect(Number(res.body.insights.avg_monthly_income)).toBeGreaterThan(500);
     // Derived figures only: no descriptions or phone numbers in what the API returns.
-    expect(JSON.stringify(res.body)).not.toMatch(/0772|Mbare|Received from/);
+    expect(JSON.stringify(res.body)).not.toMatch(/(?<![0-9a-f])0772\d{6}(?![0-9a-f])|Mbare|Received from/);
 
     const again = await analyse(b, file).expect(201);
     expect(again.body.id).toBe(res.body.id);

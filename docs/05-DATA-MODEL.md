@@ -398,6 +398,8 @@ CREATE TABLE bureau_reports (
 
 ## 6. Loans, schedules, ledger
 
+S8 (migration 0009) implements `loans` (plus offer columns: `offer` key facts, code hash/expiry/attempts, `accepted_at`, `contract_file_id`; states add `OFFERED`, `CANCELLED`), `installments` and `disbursements` (with `channel` instead of `channel_id` until payment_channels exist in S9). `loan_balances` is not built; balances come from the ledger.
+
 ```sql
 CREATE TABLE loans (
   id uuid PRIMARY KEY,

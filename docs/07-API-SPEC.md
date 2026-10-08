@@ -116,11 +116,16 @@ POST   /loans/{id}/waivers                   {component, amount, reason} → mak
 POST   /loans/{id}/write-off                 {reason} → maker-checker
 ```
 
+Implemented (S8): `POST /applications/{id}/offer` (`loan.offer`; borrower phone must be verified; returns the live offer if one exists), `GET /loans?state=&borrower_id=&application_id=`, `GET /loans/{id}` (key facts, schedule once active, ledger principal outstanding, disbursements, `blockers`), `POST /loans/{id}/offer/code` (new code, 3 per 15 min), `POST /loans/{id}/offer/accept {code}` (stores the contract PDF as a `loan`/`contract` file), `POST /loans/{id}/cancel {reason}`. Not yet: schedule/transactions/statement endpoints, settlement quote, restructure, waivers, write-off.
+
 ### 2.7 Disbursements and payments
 ```
-POST   /disbursements                        {loan_id, channel_id, destination} → pending_approval  (Idempotency-Key)
-POST   /disbursements/{id}/approve           (checker ≠ maker)
-POST   /disbursements/{id}/cancel
+POST   /loans/{id}/disbursements             {channel: cash} | {channel: ecocash, wallet} | {channel: bank, bank, account_number, account_name}
+                                      → pending_approval  (Idempotency-Key required: 428 without)
+POST   /disbursements/{id}/approve           (loan.disburse.approve; checker ≠ maker → 403 MAKER_CHECKER; ecocash is sent now)
+POST   /disbursements/{id}/confirm           {reference}  cash/bank paid → loan ACTIVE + DISBURSEMENT entry
+POST   /disbursements/{id}/check             ecocash sent/unknown → provider lookup (never re-sent)
+POST   /disbursements/{id}/cancel            {reason}  only before money can have moved
 GET    /disbursements?status=
 
 POST   /payments                             manual capture {loan_id, amount, method, received_at, reference}  (Idempotency-Key)
