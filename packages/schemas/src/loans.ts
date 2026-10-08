@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ZimMobile } from './borrowers.js';
+import type { LoanBalancesDto } from './payments.js';
 import type { SimulationDto } from './products.js';
 
 export const LOAN_STATES = ['OFFERED', 'PENDING_DISBURSEMENT', 'ACTIVE', 'IN_ARREARS', 'CLOSED', 'WRITTEN_OFF', 'CANCELLED'] as const;
@@ -86,6 +87,8 @@ export interface LoanDto {
   schedule: InstallmentDto[];
   /** From the ledger: principal still owed. */
   principal_outstanding: string;
+  /** Once paid out: what is owed, overdue and next due. */
+  balances: LoanBalancesDto | null;
   disbursements: DisbursementDto[];
   /** What must happen before the next step, in plain language. */
   blockers: string[];
@@ -108,4 +111,5 @@ export const LoanListQuery = z.object({
   state: z.enum(LOAN_STATES).optional(),
   borrower_id: z.uuid().optional(),
   application_id: z.uuid().optional(),
+  loan_number: z.string().trim().toUpperCase().max(30).optional(),
 });

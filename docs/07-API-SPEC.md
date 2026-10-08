@@ -137,6 +137,16 @@ GET    /payments?status=unmatched
 POST   /payment-links                        {loan_id, amount?} → {url, expires_at}
 ```
 
+Implemented (S9): `POST /payments {loan_id, amount, method: cash|bank, reference?, received_on?}` (`payment.write`,
+Idempotency-Key; bank needs its reference, unique per provider; 409 `LOAN_NOT_REPAYABLE` / `CURRENCY_MISMATCH` instead of
+suspense), `POST /payments/import {provider, currency, csv, filename?, dry_run}` (synchronous, ≤ 2,000 rows, one
+transaction; Idempotency-Key unless `dry_run`), `POST /payments/{id}/allocate {loan_id}` (409 `PAYMENT_ALREADY_ALLOCATED`),
+`POST /payments/{id}/reverse {reason}` then `/reverse/approve` (`payment.reverse.approve`, checker ≠ maker → 403
+`MAKER_CHECKER`) or `/reverse/reject`, `GET /payments?status=&loan_id=&reversal_pending=true`, `GET /payments/{id}`,
+`POST /payment-links {loan_id, amount?, send_sms}` (`payment.link`), `GET /reconciliation?date=&currency=`,
+`GET|POST /payment-channels`, `PATCH /payment-channels/{id} {status}` (`payment_channel.manage`). `GET /loans/{id}` now
+includes `balances` (outstanding by component, overdue, next due, overpayment held); `GET /loans?loan_number=`.
+
 ### 2.8 Collections
 ```
 GET    /collections/worklist?assigned_to=me&date=
@@ -168,16 +178,22 @@ Implemented (S4): `borrower.create`, `business.upsert`, `farm.upsert`, `consent.
 
 ### 2.11 Inbound provider webhooks (public, signature-verified)
 ```
-POST   /webhooks/paynow/{tenant_channel_id}      Paynow result URL (verify hash; then poll status URL)
+POST   /webhooks/paynow/{org}/{channel_id}       Paynow result URL (verify hash; then poll the stored status URL)
 POST   /webhooks/ecocash/{tenant_channel_id}     EcoCash callback (verify per provider spec)
 POST   /webhooks/sms/{provider}/dlr              delivery reports
 ```
 Always respond `200` quickly after persisting the raw payload. Process asynchronously.
 
+Implemented (S9): the Paynow result URL carries the organisation slug (tenant lookup without a session). A bad hash is
+`401 SIGNATURE_INVALID` and nothing is stored; a verified notification is stored once per status in `webhook_events`,
+then confirmed by polling the poll URL saved at checkout and processed in the request (no worker yet), answering 200
+even if processing fails (the reconciliation page lists failures).
+
 ### 2.12 Borrower-facing (public, token-based, rate-limited)
 ```
-GET    /p/{token}                 payment link page data (loan ref, amount due, masked name)
-POST   /p/{token}/pay             {method: ecocash|onemoney|card, msisdn?} → provider redirect/USSD push
+GET    /p/{org}/{token}           payment link page data (lender, loan ref, amount due, initials only)
+POST   /p/{org}/{token}/pay       {method: ecocash, phone, amount?} | {method: web, amount?} → checkout (instructions or redirect)
+GET    /p/{org}/{token}/checkouts/{id}   status; polls the gateway (at most every 4 s) until paid/failed/cancelled
 GET    /o/{token}                 offer key-facts (amount, fees, APR, schedule)
 POST   /o/{token}/accept          {otp}
 ```

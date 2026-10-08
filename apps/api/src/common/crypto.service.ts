@@ -29,7 +29,7 @@ export class CryptoService {
    * without decrypting, and the same ID number in two tenants gives unrelated indexes.
    * The key is an HKDF subkey of the data key (info `lendgrid:bidx:v1`), never the encryption key itself.
    */
-  blindIndex(tenantId: string, purpose: 'national_id' | 'phone' | 'otp', value: string): Buffer {
+  blindIndex(tenantId: string, purpose: 'national_id' | 'phone' | 'otp' | 'paylink', value: string): Buffer {
     return createHmac('sha256', this.tenantSubkey(tenantId, 'lendgrid:bidx:v1')).update(`${purpose}\0${value}`).digest();
   }
 

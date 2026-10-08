@@ -7,4 +7,6 @@ description = "Known false positives"
 paths = [
   # The list of migration filenames ("0003_decisioning.sql", ...) matches generic-api-key by entropy.
   '''packages/db/test/migrate\.spec\.ts''',
+  # Made-up Paynow integration keys used to test hash signing and verification (no real gateway is contacted).
+  '''apps/api/src/common/payment-gateway\.spec\.ts''',
 ]

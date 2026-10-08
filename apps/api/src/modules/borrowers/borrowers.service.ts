@@ -127,6 +127,12 @@ export class BorrowersService implements OnModuleInit {
     });
   }
 
+  /** The same, inside the caller's transaction: receipts sent from a gateway notification have no principal. */
+  async smsContact(tx: Tx, id: string): Promise<{ phoneE164: string | null; verified: boolean; displayName: string }> {
+    const r = await this.load(tx, id);
+    return { phoneE164: r.phoneE164, verified: r.phoneVerifiedAt !== null, displayName: r.displayName };
+  }
+
   /**
    * The borrower as a contract party, inside the caller's transaction. Reads the full national ID, so it records
    * the PII access in the same transaction (CLAUDE.md rule 7).

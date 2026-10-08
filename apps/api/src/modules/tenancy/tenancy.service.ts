@@ -22,6 +22,12 @@ export class TenancyService {
     return row?.tenantId ?? null;
   }
 
+  /** The organisation slug for a tenant (public URLs such as pay links and gateway result URLs carry it). */
+  async slugFor(tenantId: string): Promise<string | null> {
+    const [row] = await this.db.select({ slug: tenantDirectory.slug }).from(tenantDirectory).where(eq(tenantDirectory.tenantId, tenantId));
+    return row?.slug ?? null;
+  }
+
   /** Reads the current tenant inside a withTenant transaction. */
   async getTenant(tx: Tx, id: string): Promise<TenantSummary | null> {
     const [row] = await tx

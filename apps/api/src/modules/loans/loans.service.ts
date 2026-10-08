@@ -1,10 +1,11 @@
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import { disbursements, installments, loans, newId, withTenant, type Db, type DisbursementChannel, type Tx } from '@lendgrid/db';
-import { money, parse, toDecimalString } from '@lendgrid/money';
+import { disbursements, installments, loans, newId, withTenant, type Db, type DisbursementChannel, type StoredAllocation, type Tx } from '@lendgrid/db';
+import { allocatePayment, DEFAULT_ALLOCATION_ORDER, type Component } from '@lendgrid/loan-engine';
+import { money, parse, toDecimalString, type Money } from '@lendgrid/money';
 import type {
-  DisbursementCreateRequest, DisbursementDto, InstallmentDto, LoanDto, LoanStateDto, LoanSummaryDto, OfferKeyFacts, ProductDto, SimulationDto,
+  DisbursementCreateRequest, DisbursementDto, InstallmentDto, LoanBalancesDto, LoanDto, LoanStateDto, LoanSummaryDto, OfferKeyFacts, ProductDto, SimulationDto,
 } from '@lendgrid/schemas';
 import { AppError } from '../../common/app-error.js';
 import { todayInHarare } from '../../common/business-date.js';
@@ -25,6 +26,31 @@ import { renderContract } from './contract.js';
 
 type Loan = typeof loans.$inferSelect;
 type Disbursement = typeof disbursements.$inferSelect;
+type Installment = typeof installments.$inferSelect;
+
+/** What the payments module needs to know about the loan a payment is for. */
+export interface RepaymentTarget {
+  id: string;
+  loanNumber: string;
+  borrowerId: string;
+  currency: string;
+  state: Loan['state'];
+}
+
+/** The result of applying a repayment to a loan's schedule (amounts in the loan's currency). */
+export interface AppliedRepayment {
+  lines: { seq: number; component: Component; amount: Money }[];
+  byComponent: Record<Component, Money>;
+  overpayment: Money;
+  /** The payment cleared the schedule and the loan is now CLOSED. */
+  closed: boolean;
+}
+
+/** Loan numbers as staff and borrowers write them: LN-2026-000123, or a migrated HRE-2026-SEED01. */
+const LOAN_NUMBER = /\b[A-Z]{2,4}-\d{4}-[A-Z0-9]{6}\b/gi;
+const COMPONENTS: Component[] = ['penalty', 'fee', 'interest', 'principal'];
+const due = (i: Installment): Record<Component, bigint> => ({ penalty: i.penaltyDueMinor, fee: i.feeDueMinor, interest: i.interestDueMinor, principal: i.principalDueMinor });
+const paidOf = (i: Installment): Record<Component, bigint> => ({ penalty: i.penaltyPaidMinor, fee: i.feePaidMinor, interest: i.interestPaidMinor, principal: i.principalPaidMinor });
 
 const OFFER_TTL_DAYS = 7;
 const CODE_TTL_MS = 30 * 60_000;
@@ -356,9 +382,146 @@ export class LoansService {
   }
 
   // ---------------------------------------------------------------------------------------------------------------
+  // Repayments. The payments module calls these inside its own transaction (one transaction per money movement),
+  // then posts the ledger entry for the same allocation (CLAUDE.md rules 2, 3 and 5).
+
+  async repaymentTarget(tx: Tx, loanId: string): Promise<RepaymentTarget> {
+    const l = await this.load(tx, loanId);
+    return { id: l.id, loanNumber: l.loanNumber, borrowerId: l.borrowerId, currency: l.currency, state: l.state };
+  }
+
+  /** The one loan whose number appears in a payer's reference, or null (none, several, or unknown). */
+  async findByReference(tx: Tx, text: string | null | undefined): Promise<RepaymentTarget | null> {
+    const numbers = [...new Set((text ?? '').match(LOAN_NUMBER)?.map((n) => n.toUpperCase()) ?? [])];
+    if (!numbers.length) return null;
+    const rows = await tx.select().from(loans).where(inArray(loans.loanNumber, numbers));
+    if (rows.length !== 1) return null;
+    const l = rows[0]!;
+    return { id: l.id, loanNumber: l.loanNumber, borrowerId: l.borrowerId, currency: l.currency, state: l.state };
+  }
+
+  /**
+   * Allocates a repayment over the schedule with loan-engine (the product's allocation order, oldest due first, then
+   * prepaying future instalments; what is left over is an overpayment) and records it on the instalments. Closes the
+   * loan when nothing is left to pay. Only ACTIVE and IN_ARREARS loans take repayments.
+   */
+  async applyRepayment(tx: Tx, loanId: string, amount: Money, asOf: string): Promise<AppliedRepayment> {
+    const loan = await this.load(tx, loanId, true);
+    if (loan.state !== 'ACTIVE' && loan.state !== 'IN_ARREARS') throw new AppError(409, 'LOAN_NOT_REPAYABLE', `A loan that is ${loan.state} does not take repayments`);
+    if (amount.currency !== loan.currency) throw new AppError(422, 'CURRENCY_MISMATCH', `The payment is in ${amount.currency}; the loan is in ${loan.currency}`);
+    const schedule = await tx.select().from(installments).where(eq(installments.loanId, loanId)).orderBy(installments.seq).for('update');
+    const snapshot = loan.termsSnapshot as Partial<ProductDto>;
+    const order = Array.isArray(snapshot.allocation_order) && snapshot.allocation_order.length === 4 ? snapshot.allocation_order : DEFAULT_ALLOCATION_ORDER;
+    const allocation = allocatePayment(
+      {
+        currency: loan.currency as 'USD' | 'ZWG',
+        installments: schedule.map((i) => {
+          const d = due(i);
+          const p = paidOf(i);
+          return { seq: i.seq, dueOn: i.dueOn, outstanding: { penalty: d.penalty - p.penalty, fee: d.fee - p.fee, interest: d.interest - p.interest, principal: d.principal - p.principal } };
+        }),
+      },
+      amount,
+      { order, asOf, excess: 'prepay_future' },
+    );
+    await this.writePaid(tx, schedule, allocation.lines.map((l) => ({ seq: l.seq, component: l.component, minor: l.amount.amountMinor })), asOf);
+    const closed = await this.closeIfRepaid(tx, loan);
+    return { lines: allocation.lines, byComponent: allocation.byComponent, overpayment: allocation.overpayment, closed };
+  }
+
+  /** Takes a reversed payment's allocation back off the schedule; a loan it had closed becomes ACTIVE again. */
+  async undoRepayment(tx: Tx, loanId: string, allocation: StoredAllocation): Promise<void> {
+    const loan = await this.load(tx, loanId, true);
+    const schedule = await tx.select().from(installments).where(eq(installments.loanId, loanId)).orderBy(installments.seq).for('update');
+    await this.writePaid(tx, schedule, allocation.lines.map((l) => ({ seq: l.seq, component: l.component, minor: -parse(l.amount, loan.currency).amountMinor })), null);
+    if (loan.state === 'CLOSED' && loan.closeReason === 'repaid') {
+      await tx.update(loans).set({ state: 'ACTIVE', closeReason: null }).where(eq(loans.id, loanId));
+    }
+  }
+
+  /** Owed, overdue (due on or before `asOf`) and next due, from the schedule; overpayment held, from the ledger. */
+  async balances(tx: Tx, loanId: string, asOf: string): Promise<LoanBalancesDto> {
+    const loan = await this.load(tx, loanId);
+    const schedule = await tx.select().from(installments).where(eq(installments.loanId, loanId)).orderBy(installments.seq);
+    const cur = loan.currency;
+    const owed: Record<Component, bigint> = { penalty: 0n, fee: 0n, interest: 0n, principal: 0n };
+    let overdue = 0n;
+    let next: { due_on: string; amount: string } | null = null;
+    for (const i of schedule) {
+      const d = due(i);
+      const p = paidOf(i);
+      let left = 0n;
+      for (const c of COMPONENTS) {
+        owed[c] += d[c] - p[c];
+        left += d[c] - p[c];
+      }
+      if (left > 0n && i.dueOn <= asOf) overdue += left;
+      if (left > 0n && i.dueOn > asOf && !next) next = { due_on: i.dueOn, amount: fmt(left, cur) };
+    }
+    const held = -(await this.ledger.loanBalance(tx, loanId, 'LOAN_OVERPAYMENT'));
+    return {
+      as_of: asOf,
+      outstanding: {
+        principal: fmt(owed.principal, cur), interest: fmt(owed.interest, cur), fee: fmt(owed.fee, cur), penalty: fmt(owed.penalty, cur),
+        total: fmt(owed.principal + owed.interest + owed.fee + owed.penalty, cur),
+      },
+      overdue: fmt(overdue, cur), next_due: next, overpayment: fmt(held > 0n ? held : 0n, cur),
+    };
+  }
+
+  /** Loan numbers for ids (read models in other modules). */
+  async loanNumbers(tx: Tx, ids: readonly (string | null)[]): Promise<Map<string, string>> {
+    const wanted = [...new Set(ids.filter((x): x is string => !!x))];
+    if (!wanted.length) return new Map();
+    const rows = await tx.select({ id: loans.id, n: loans.loanNumber }).from(loans).where(inArray(loans.id, wanted));
+    return new Map(rows.map((r) => [r.id, r.n]));
+  }
+
+  /** Wallet payouts whose outcome is not known yet (reconciliation: look them up, never re-send). */
+  async unresolvedPayouts(tx: Tx, currency: string): Promise<{ id: string; loan_id: string; amount: string; status: string; created_at: string }[]> {
+    const rows = await tx.select().from(disbursements)
+      .where(and(inArray(disbursements.status, ['sent', 'unknown']), eq(disbursements.currency, currency))).orderBy(disbursements.createdAt).limit(100);
+    return rows.map((r) => ({ id: r.id, loan_id: r.loanId, amount: fmt(r.amountMinor, r.currency), status: r.status, created_at: r.createdAt.toISOString() }));
+  }
+
+  private async writePaid(tx: Tx, schedule: Installment[], deltas: { seq: number; component: Component; minor: bigint }[], paidOn: string | null): Promise<void> {
+    const bySeq = new Map<number, Record<Component, bigint>>();
+    for (const d of deltas) {
+      const acc = bySeq.get(d.seq) ?? { penalty: 0n, fee: 0n, interest: 0n, principal: 0n };
+      acc[d.component] += d.minor;
+      bySeq.set(d.seq, acc);
+    }
+    for (const [seq, delta] of bySeq) {
+      const inst = schedule.find((i) => i.seq === seq);
+      if (!inst) throw new AppError(409, 'INVALID_STATE', `Instalment ${seq} does not exist on this loan`);
+      const p = paidOf(inst);
+      const d = due(inst);
+      const next = { penalty: p.penalty + delta.penalty, fee: p.fee + delta.fee, interest: p.interest + delta.interest, principal: p.principal + delta.principal };
+      if (COMPONENTS.some((c) => next[c] < 0n || next[c] > d[c])) throw new AppError(409, 'INVALID_STATE', `Instalment ${seq} would be over- or under-paid`);
+      const full = COMPONENTS.every((c) => next[c] === d[c]);
+      const any = COMPONENTS.some((c) => next[c] > 0n);
+      const status: Installment['status'] = full ? 'paid' : inst.status === 'overdue' ? 'overdue' : any ? 'partially_paid' : 'pending';
+      await tx
+        .update(installments)
+        .set({
+          penaltyPaidMinor: next.penalty, feePaidMinor: next.fee, interestPaidMinor: next.interest, principalPaidMinor: next.principal,
+          status, paidOn: full ? (inst.paidOn ?? paidOn) : null,
+        })
+        .where(eq(installments.id, inst.id));
+    }
+  }
+
+  private async closeIfRepaid(tx: Tx, loan: Loan): Promise<boolean> {
+    const open = await tx.select({ id: installments.id }).from(installments).where(and(eq(installments.loanId, loan.id), sql`${installments.status} <> 'paid'`)).limit(1);
+    if (open.length) return false;
+    await tx.update(loans).set({ state: 'CLOSED', closeReason: 'repaid' }).where(eq(loans.id, loan.id));
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
   // Reads
 
-  async list(p: Principal, q: { state?: LoanStateDto; borrower_id?: string; application_id?: string }): Promise<LoanSummaryDto[]> {
+  async list(p: Principal, q: { state?: LoanStateDto; borrower_id?: string; application_id?: string; loan_number?: string }): Promise<LoanSummaryDto[]> {
     const rows = await withTenant(this.db, p.tenantId, (tx) =>
       tx
         .select()
@@ -367,6 +530,7 @@ export class LoansService {
           q.state ? eq(loans.state, q.state) : undefined,
           q.borrower_id ? eq(loans.borrowerId, q.borrower_id) : undefined,
           q.application_id ? eq(loans.applicationId, q.application_id) : undefined,
+          q.loan_number ? eq(loans.loanNumber, q.loan_number) : undefined,
         ))
         .orderBy(desc(loans.createdAt))
         .limit(200),
@@ -380,10 +544,11 @@ export class LoansService {
   }
 
   async get(p: Principal, id: string): Promise<LoanDto> {
-    const { loan, schedule, ds, outstanding, officer } = await withTenant(this.db, p.tenantId, async (tx) => {
+    const { loan, schedule, ds, outstanding, officer, balances } = await withTenant(this.db, p.tenantId, async (tx) => {
       const l = await this.load(tx, id);
       return {
         loan: l,
+        balances: l.disbursedOn ? await this.balances(tx, id, todayInHarare()) : null,
         schedule: await tx.select().from(installments).where(eq(installments.loanId, id)).orderBy(installments.seq),
         ds: await tx.select().from(disbursements).where(eq(disbursements.loanId, id)).orderBy(desc(disbursements.createdAt)),
         outstanding: await this.ledger.loanBalance(tx, id, 'LOAN_PRINCIPAL_RECEIVABLE'),
@@ -408,7 +573,7 @@ export class LoansService {
         seq: i.seq, due_on: i.dueOn, principal: fmt(i.principalDueMinor, cur), interest: fmt(i.interestDueMinor, cur), fee: fmt(i.feeDueMinor, cur),
         penalty: fmt(i.penaltyDueMinor, cur), total: fmt(total(i), cur), paid: fmt(paid(i), cur), status: i.status,
       })),
-      principal_outstanding: fmt(outstanding, cur), disbursements: disbursementsDto, blockers: this.blockers(loan, ds), created_at: loan.createdAt.toISOString(),
+      principal_outstanding: fmt(outstanding, cur), balances, disbursements: disbursementsDto, blockers: this.blockers(loan, ds), created_at: loan.createdAt.toISOString(),
     };
   }
 

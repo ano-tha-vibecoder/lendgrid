@@ -14,6 +14,7 @@ const TABS: { key: string; label: string; state?: LoanStateDto }[] = [
   { key: 'OFFERED', label: 'Offered', state: 'OFFERED' },
   { key: 'PENDING_DISBURSEMENT', label: 'To pay out', state: 'PENDING_DISBURSEMENT' },
   { key: 'ACTIVE', label: 'Active', state: 'ACTIVE' },
+  { key: 'CLOSED', label: 'Repaid', state: 'CLOSED' },
   { key: 'CANCELLED', label: 'Cancelled', state: 'CANCELLED' },
 ];
 

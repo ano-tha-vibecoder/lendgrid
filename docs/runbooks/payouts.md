@@ -40,4 +40,5 @@ How money leaves for a borrower, and what to do when a payout is stuck. Code: `a
 
 ## Reconciliation
 Each channel's `DISBURSEMENT_CLEARING:*` account should be cleared against the float statement (bank, EcoCash) daily.
-The reconciliation job and screen come with repayments (S9).
+The Reconciliation page (S9) shows each clearing balance and every payout still `sent`/`unknown`; see
+`docs/runbooks/repayments.md`. An automatic daily statement-matching job waits for the BullMQ worker.
