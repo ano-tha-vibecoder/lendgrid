@@ -25,6 +25,7 @@ import {
   groupMembers,
   journalEntries,
   journalLines,
+  loanImports,
   loans,
   installments,
   disbursements,
@@ -292,11 +293,18 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
       // A loan migrated from the lender's old book (no application): active, paid out in cash, with its schedule.
       // The figures are illustrative seed data, not loan-engine output.
       const loanId = newId();
+      const loanImportId = newId();
+      await tx.insert(loanImports).values({
+        id: loanImportId, tenantId: t.id, cutoverOn: '2026-09-01', filename: 'seed-loan-book.csv', idempotencyKey: 'seed:loan-import', rowsTotal: 1, rowsImported: 1,
+        rowsDuplicate: 0, rowsRejected: 0, borrowersCreated: 0, totals: { USD: { loans: 1, principal: '200.00', principal_outstanding: '200.00', interest_fees_due: '0.00', repaid_to_date: '0.00' } },
+        createdBy: adminId,
+      });
       await tx.insert(loans).values({
         id: loanId, tenantId: t.id, branchId: branchIds[0]!, loanNumber: `${t.branchCodes[0]}-2026-SEED01`, borrowerId: traderId, productId: traderV1,
         officerId, currency: 'USD', principalMinor: 20_000n, term: 4, termUnit: 'week', termsSnapshot: { seed: true }, offer: { seed: true },
         aprBps: 0, state: 'ACTIVE', offeredBy: managerId, offerExpiresAt: new Date('2026-09-08T00:00:00Z'), acceptedAt: new Date('2026-09-01T08:00:00Z'),
         acceptedRecordedBy: officerId, disbursedOn: '2026-09-01', maturityOn: '2026-09-29',
+        legacyNumber: `OLD/${t.branchCodes[0]}/0001`, importId: loanImportId,
       });
       await tx.insert(installments).values(
         [1, 2, 3, 4].map((seq) => ({

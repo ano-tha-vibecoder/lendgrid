@@ -45,6 +45,9 @@ export const loans = pgTable('loans', {
   daysPastDue: integer('days_past_due').notNull().default(0),
   arrearsBucket: text('arrears_bucket', { enum: ARREARS_BUCKETS }).notNull().default('0'),
   agedOn: date('aged_on'),
+  /** Migrated loans only (S12): the lender's old number and the import that brought the loan over. */
+  legacyNumber: text('legacy_number'),
+  importId: uuid('import_id'),
   revision: integer('revision').notNull().default(1),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),

@@ -39,7 +39,10 @@ export default function LoansPage() {
 
   return (
     <>
-      <h1 className="text-2xl font-bold tracking-tight">Loans</h1>
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h1 className="text-2xl font-bold tracking-tight">Loans</h1>
+        {can('loan.migrate') ? <Link href="/loans/import" className="text-sm font-semibold text-forest-700 hover:underline">Migrate a loan book…</Link> : null}
+      </div>
       <p className="mt-1 text-sm text-muted">Offers are made from approved applications. Payouts need a second person to approve.</p>
       {toApprove.length ? (
         <div className="mt-4">
@@ -84,7 +87,7 @@ export default function LoansPage() {
                   <tr key={l.id} className="transition hover:bg-canvas/60">
                     <td className="px-4 py-3">
                       <Link href={`/loans/${l.id}`} className="font-mono font-semibold text-ink hover:text-forest-700 hover:underline">{l.loan_number}</Link>
-                      <div className="text-xs text-muted">{l.product_name}</div>
+                      <div className="text-xs text-muted">{l.product_name}{l.legacy_number ? <> · was <span className="font-mono">{l.legacy_number}</span></> : null}</div>
                     </td>
                     <td className="px-4 py-3"><Link href={`/borrowers/${l.borrower.id}`} className="hover:underline">{l.borrower.name}</Link></td>
                     <td className="px-4 py-3 tabular-nums">{formatMoney(l.principal, l.currency)}</td>

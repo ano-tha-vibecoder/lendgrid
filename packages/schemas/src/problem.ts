@@ -72,6 +72,8 @@ export const ErrorCodes = {
   LINK_EXPIRED: 'LINK_EXPIRED',
   PROVIDER_UNAVAILABLE: 'PROVIDER_UNAVAILABLE',
   SIGNATURE_INVALID: 'SIGNATURE_INVALID',
+  LOAN_REPAID: 'LOAN_REPAID',
+  IMPORT_CONFLICT: 'IMPORT_CONFLICT',
   INTERNAL: 'INTERNAL',
 } as const;
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

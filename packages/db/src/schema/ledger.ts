@@ -8,7 +8,7 @@ export const LEDGER_ACCOUNT_TYPES = ['asset', 'liability', 'income', 'expense', 
 export type LedgerAccountType = (typeof LEDGER_ACCOUNT_TYPES)[number];
 
 export const JOURNAL_ENTRY_TYPES = [
-  'DISBURSEMENT', 'REPAYMENT', 'FEE_CHARGE', 'PENALTY_CHARGE', 'INTEREST_DUE', 'WRITE_OFF', 'RECOVERY', 'REVERSAL', 'WAIVER', 'ADJUSTMENT',
+  'DISBURSEMENT', 'REPAYMENT', 'FEE_CHARGE', 'PENALTY_CHARGE', 'INTEREST_DUE', 'WRITE_OFF', 'RECOVERY', 'REVERSAL', 'WAIVER', 'ADJUSTMENT', 'OPENING_BALANCE',
 ] as const;
 export type JournalEntryType = (typeof JOURNAL_ENTRY_TYPES)[number];
 

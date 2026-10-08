@@ -3,6 +3,7 @@
 # the schema is complete and every tenant's rows came back. Run monthly (docs/runbooks/backup-restore.md)
 # and record the result. Needs Docker.
 #   infra/scripts/restore-test.sh /var/backups/lendgrid/lendgrid-20261003T020000Z.dump
+# Optional: EXPECT_MIGRATION=0013_loan_imports.sql fails the test unless the dump is at that schema version (CI).
 set -euo pipefail
 
 dump="${1:?usage: restore-test.sh <file.dump>}"
@@ -33,4 +34,13 @@ rls_off=$(q "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.re
                AND NOT c.relrowsecurity")
 echo "tenant tables without RLS after restore: $rls_off"
 [ "$rls_off" = "0" ] || { echo "FAIL: RLS missing on restored tenant tables" >&2; exit 1; }
+unbalanced=$(q "SELECT count(*) FROM (SELECT l.tenant_id, l.currency FROM journal_lines l
+                GROUP BY l.tenant_id, l.currency HAVING sum(l.debit_minor) <> sum(l.credit_minor)) x")
+echo "ledgers out of balance after restore: $unbalanced"
+[ "$unbalanced" = "0" ] || { echo "FAIL: a tenant ledger does not balance after restore" >&2; exit 1; }
+if [ -n "${EXPECT_MIGRATION:-}" ]; then
+  got=$(q 'SELECT max(version) FROM schema_migrations')
+  [ "$got" = "$EXPECT_MIGRATION" ] || { echo "FAIL: restored schema is at $got, expected $EXPECT_MIGRATION" >&2; exit 1; }
+fi
+[ "$(q 'SELECT count(*) FROM tenants')" -gt 0 ] || { echo "FAIL: no tenants restored" >&2; exit 1; }
 echo "OK: restored in $(( $(date +%s) - started ))s"

@@ -23,6 +23,7 @@ import { LoansModule } from './modules/loans/index.js';
 import { PaymentsModule } from './modules/payments/index.js';
 import { ProductsModule } from './modules/products/index.js';
 import { ReportsModule } from './modules/reports/index.js';
+import { MigrationModule } from './modules/migration/index.js';
 import { StatementsModule } from './modules/statements/index.js';
 import { SyncModule } from './modules/sync/index.js';
 import { TenancyModule } from './modules/tenancy/index.js';
@@ -32,7 +33,7 @@ class AppModule {
   static forRoot(config: AppConfig, database: Database, redis: Redis | null): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forRoot(config, database, redis), TenancyModule, AuditModule, IdentityModule, HealthModule, DecisioningModule, LedgerModule, ProductsModule, FilesModule, BorrowersModule, StatementsModule, ApplicationsModule, LoansModule, PaymentsModule, CollectionsModule, ReportsModule, SyncModule],
+      imports: [CoreModule.forRoot(config, database, redis), TenancyModule, AuditModule, IdentityModule, HealthModule, DecisioningModule, LedgerModule, ProductsModule, FilesModule, BorrowersModule, StatementsModule, ApplicationsModule, LoansModule, PaymentsModule, CollectionsModule, ReportsModule, MigrationModule, SyncModule],
     };
   }
 }
@@ -52,6 +53,8 @@ export async function createApp(config: AppConfig, database: Database, redis: Re
   app.set('trust proxy', config.TRUST_PROXY);
   app.use(requestLogging(new Logger('HTTP')));
   app.use(helmet());
+  // Responses carry borrower data: never kept by browsers or proxies unless a handler says otherwise (security review S12).
+  app.use((_req: unknown, res: { setHeader(k: string, v: string): void }, next: () => void) => { res.setHeader('Cache-Control', 'no-store'); next(); });
   app.use(cookieParser());
   // Large enough for a six-month statement (up to 5,000 rows) sent with a score run.
   app.useBodyParser('json', { limit: '1mb' });

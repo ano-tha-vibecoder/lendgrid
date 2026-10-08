@@ -56,6 +56,7 @@ export default function LoanPage() {
       <p className="mt-1 text-sm text-muted">
         <Link href={`/borrowers/${loan.borrower.id}`} className="font-semibold text-forest-700 hover:underline">{loan.borrower.name}</Link> · {loan.product.name} (v{loan.product.version}) · {m(loan.principal)} over {loan.term} {loan.term_unit}s
         {loan.application_id ? <> · <Link href={`/applications/${loan.application_id}`} className="hover:underline">application</Link></> : null}
+        {loan.legacy_number ? <> · migrated, was <span className="font-mono">{loan.legacy_number}</span></> : null}
       </p>
 
       <div className="mt-4 space-y-3">
