@@ -13,6 +13,7 @@ import { BorrowersModule } from '../borrowers/index.js';
 import { CurrentPrincipal, ReqMeta, RequirePermission, type Principal } from '../identity/index.js';
 import { LoansModule } from '../loans/index.js';
 import { PaymentsModule } from '../payments/index.js';
+import { ReportsModule } from '../reports/index.js';
 import { TenancyModule } from '../tenancy/index.js';
 import { CollectionsService } from './collections.service.js';
 import { assertTemplateCode, NotificationsService } from './notifications.service.js';
@@ -131,7 +132,7 @@ class CollectionsController {
 }
 
 @Module({
-  imports: [AuditModule, BorrowersModule, LoansModule, PaymentsModule, TenancyModule],
+  imports: [AuditModule, BorrowersModule, LoansModule, PaymentsModule, ReportsModule, TenancyModule],
   controllers: [CollectionsController],
   providers: [CollectionsService, NotificationsService],
   exports: [CollectionsService, NotificationsService],

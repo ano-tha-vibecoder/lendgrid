@@ -3,7 +3,8 @@
 Captured on 8 Oct 2026 from a local build, signed in as `manager@harare.demo`; back office at 1440 px, phone views at
 390 px. Sprint 9 shots: PGlite seed data plus some activity entered through the API. Sprint 10 shots: seven demo loans
 paid ahead by different amounts, then the daily job walked 100 days forward with daily dispatch, so their dates run to
-January 2027.
+January 2027. Sprint 11 shots: 14 loans over 100 days generated through the API on a simulated clock (staggered
+disbursements, borrowers who pay on time, late, slip or stop), so the history ends today.
 
 | File | Screen |
 |---|---|
@@ -20,6 +21,11 @@ January 2027.
 | `s10-loan-arrears.png` | Loan page in arrears: schedule with paid instalments and a penalty, balances, reminder history |
 | `s10-settings.png` | Contact rules, SMS wording in English/Shona/Ndebele (one tenant override), daily job history |
 | `s10-worklist-mobile.png`, `s10-case-mobile.png` | Worklist and a case with an open promise at phone width |
+| `s11-dashboard.png` | Dashboard portfolio block: book, PAR30/PAR1, month's collection rate and disbursements, 100-day PAR trend, weekly collected vs due |
+| `s11-par-hover.png`, `s11-par-table.png` | The PAR chart's crosshair tooltip, and its table view |
+| `s11-reports.png` | Reports: portfolio by branch, officer performance, exports with control totals |
+| `s11-portfolio-by-officer.png` | Portfolio grouped by officer |
+| `s11-dashboard-mobile.png` | The dashboard at phone width |
 | `dashboard.png`, `borrowers.png`, `applications.png`, `loans.png`, `products.png` | The main screens from earlier sprints, current state |
 
 To refresh them: run the API on a fresh PGlite database and `next dev`, add activity through the API, then capture

@@ -401,6 +401,27 @@ export class PaymentsService {
     });
   }
 
+  /** Repayments received on a business date (allocated, not reversed), per loan: reporting's "collected". */
+  async collectedOn(tx: Tx, on: string): Promise<Map<string, bigint>> {
+    const rows = await tx
+      .select({ loanId: payments.loanId, total: sql<string>`coalesce(sum(${payments.amountMinor}), 0)::text` })
+      .from(payments)
+      .where(and(eq(payments.receivedOn, on), eq(payments.status, 'allocated')))
+      .groupBy(payments.loanId);
+    return new Map(rows.filter((r) => r.loanId).map((r) => [r.loanId!, BigInt(r.total)]));
+  }
+
+  /** Last repayment date per loan (not reversed), for the arrears list. */
+  async lastPaidOn(tx: Tx, loanIds: readonly string[]): Promise<Map<string, string>> {
+    if (!loanIds.length) return new Map();
+    const rows = await tx
+      .select({ loanId: payments.loanId, last: sql<string>`max(${payments.receivedOn})::text` })
+      .from(payments)
+      .where(and(inArray(payments.loanId, [...loanIds]), eq(payments.status, 'allocated')))
+      .groupBy(payments.loanId);
+    return new Map(rows.map((r) => [r.loanId!, r.last]));
+  }
+
   /** Money received for a loan between two business dates (inclusive), not reversed: promise-to-pay checks. */
   async paidBetween(tx: Tx, loanId: string, from: string, to: string): Promise<bigint> {
     const [row] = await tx

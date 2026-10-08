@@ -669,6 +669,9 @@ CREATE TABLE sync_mutations (               -- idempotency ledger for field sync
   applied_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- S11 (migration 0012): portfolio_snapshots with a surrogate id, product_code (not the version id), officer_id,
+-- arrears, PAR loan counts, due/collected/closed flows; rebuilt per date (delete + insert). Plus `exports` (CSV file
+-- per export, control totals). `files` accepts owner_type/kind 'export' and mime text/csv.
 CREATE TABLE portfolio_snapshots (          -- daily pre-aggregates for dashboards/RBZ extracts
   tenant_id uuid NOT NULL,
   as_of date NOT NULL,

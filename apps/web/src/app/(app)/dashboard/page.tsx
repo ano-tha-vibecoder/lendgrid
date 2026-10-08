@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Chart, Document, ShieldDone, ShieldFail, TwoUsers, Work } from 'react-iconly';
 import { useSession } from '@/components/app-shell';
+import { PortfolioOverview } from '@/components/reports/overview';
 
 export default function DashboardPage() {
   const { me, can } = useSession();
@@ -11,6 +12,8 @@ export default function DashboardPage() {
     <>
       <p className="text-sm font-medium text-forest-700">{me.tenant.name}</p>
       <h1 className="mt-1 text-3xl font-bold tracking-tight">Good to see you, {firstName}.</h1>
+
+      {can('report.read') ? <PortfolioOverview /> : null}
 
       <div className="mt-8 grid gap-4 sm:grid-cols-3">
         <Tile icon={<Work set="bulk" primaryColor="#175a44" secondaryColor="#23906a" />} label="Organisation" value={me.tenant.name} />

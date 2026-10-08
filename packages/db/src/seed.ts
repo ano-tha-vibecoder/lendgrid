@@ -39,6 +39,8 @@ import {
   paymentImports,
   paymentLinks,
   payments,
+  portfolioSnapshots,
+  exports as exportsTable,
   phoneVerifications,
   promisesToPay,
   scoreRuns,
@@ -59,7 +61,7 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   'Branch Manager': [
     'role.read', 'borrower.read', 'borrower.write', 'application.read', 'application.approve', 'loan.read', 'report.read',
     'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'borrower.view_pii', 'device.manage', 'application.verify',
-    'loan.offer', 'loan.disburse.create', 'payment.write', 'payment.link', 'collection.write',
+    'loan.offer', 'loan.disburse.create', 'payment.write', 'payment.link', 'collection.write', 'report.export',
   ],
   'Loan Officer': [
     'borrower.read', 'borrower.write', 'application.read', 'application.write', 'loan.read', 'application.score', 'application.decide',
@@ -71,9 +73,9 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   ],
   Collections: ['borrower.read', 'loan.read', 'collection.write', 'payment.link', 'product.read'],
   Finance: [
-    'loan.read', 'loan.disburse.create', 'loan.disburse.approve', 'payment.write', 'payment.link', 'payment.reverse.approve', 'report.read', 'product.read', 'ledger.read',
+    'loan.read', 'loan.disburse.create', 'loan.disburse.approve', 'payment.write', 'payment.link', 'payment.reverse.approve', 'report.read', 'report.export', 'product.read', 'ledger.read',
   ],
-  Auditor: ['borrower.read', 'application.read', 'loan.read', 'report.read', 'audit.read', 'product.read', 'ledger.read'],
+  Auditor: ['borrower.read', 'application.read', 'loan.read', 'report.read', 'report.export', 'audit.read', 'product.read', 'ledger.read'],
 };
 
 /** Fixed ids so seeding is idempotent and tests can refer to the demo tenants. */
@@ -391,7 +393,7 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
         bodyRendered: 'Seed reminder', status: 'sent', scheduledFor: new Date('2026-09-15T06:00:00Z'), expiresAt: new Date('2026-09-15T16:00:00Z'),
         sentAt: new Date('2026-09-15T06:00:01Z'), attempts: 1,
       });
-      await tx.insert(dailyRuns).values({ tenantId: t.id, asOf: '2026-09-30', status: 'done', finishedAt: new Date('2026-09-30T04:00:00Z'), stats: { loans: 1 } });
+      await tx.insert(dailyRuns).values({ tenantId: t.id, asOf: '2026-01-31', status: 'done', finishedAt: new Date('2026-01-31T04:00:00Z'), stats: { loans: 1 } });
       const caseId = newId();
       await tx.insert(collectionCases).values({
         id: caseId, tenantId: t.id, loanId, borrowerId: traderId, assignedTo: officerId, priorityScore: 10, status: 'open', openedOn: '2026-09-16',
@@ -400,6 +402,24 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
       await tx.insert(collectionActions).values({
         id: newId(), tenantId: t.id, caseId, type: 'call', outcome: 'ptp', note: 'Will pay after market day', userId: officerId, performedAt: new Date('2026-09-18T09:00:00Z'),
       });
+      // Reporting: an illustrative past snapshot and export (dated well before any real history, so a daily run never
+      // mistakes the seed's day for one it has done), and an export record with its CSV file.
+      await tx.insert(portfolioSnapshots).values({
+        id: newId(), tenantId: t.id, asOf: '2026-01-31', branchId: branchIds[0]!, productCode: 'TRADER-WK', officerId, currency: 'USD', activeLoans: 1,
+        outstandingPrincipalMinor: 15_000n, arrearsMinor: 11_000n, par1Minor: 15_000n, par30Minor: 0n, par90Minor: 0n, par1Loans: 1, par30Loans: 0, par90Loans: 0,
+        femaleActiveLoans: 0, disbursedCount: 0, disbursedMinor: 0n, dueMinor: 0n, collectedMinor: 0n, closedLoans: 0,
+      });
+      const exportId = newId();
+      const exportFileId = newId();
+      await tx.insert(files).values({
+        id: exportFileId, tenantId: t.id, ownerType: 'export', ownerId: exportId, kind: 'export', storageKey: `seed/${t.slug}/export.csv`, mime: 'text/csv',
+        sizeBytes: 64, sha256: createHash('sha256').update('seed-export').digest(), createdBy: managerId, status: 'uploaded', scanStatus: 'not_scanned', uploadedAt: new Date('2026-09-30T05:00:00Z'),
+      });
+      await tx.insert(exportsTable).values({
+        id: exportId, tenantId: t.id, type: 'arrears', params: { as_of: '2026-01-31', currency: 'USD' }, status: 'ready', fileId: exportFileId, rowCount: 1,
+        totals: { outstanding_principal: '150.00' }, createdBy: managerId,
+      });
+
       await tx.insert(promisesToPay).values({
         id: newId(), tenantId: t.id, caseId, loanId, amountMinor: 5_500n, currency: 'USD', promisedOn: '2026-09-20', madeOn: '2026-09-18', status: 'broken',
         settledOn: '2026-09-21', createdBy: officerId,

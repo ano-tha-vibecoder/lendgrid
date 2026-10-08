@@ -11,3 +11,4 @@ export * from './statements.js';
 export * from './loans.js';
 export * from './payments.js';
 export * from './collections.js';
+export * from './reporting.js';

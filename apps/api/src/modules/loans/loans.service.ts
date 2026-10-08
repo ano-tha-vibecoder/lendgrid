@@ -37,6 +37,39 @@ export interface RepaymentTarget {
   state: Loan['state'];
 }
 
+/** One loan as reporting sees it on a business date (snapshot, PAR reconciliation, loan tape). */
+export interface PortfolioRow {
+  loanId: string;
+  loanNumber: string;
+  borrowerId: string;
+  branchId: string | null;
+  productCode: string;
+  productName: string;
+  segment: string;
+  officerId: string;
+  currency: string;
+  state: Loan['state'];
+  /** In the live book: ACTIVE or IN_ARREARS. */
+  live: boolean;
+  daysPastDue: number;
+  bucket: Loan['arrearsBucket'];
+  principalMinor: bigint;
+  /** From the ledger: principal still owed (the PAR numerator and denominator). */
+  principalOutstandingMinor: bigint;
+  /** Everything due and unpaid on `asOf` (from the schedule), penalties included. */
+  arrearsMinor: bigint;
+  outstanding: Record<Component, bigint>;
+  paidToDateMinor: bigint;
+  dueOnDateMinor: bigint;
+  nextDue: { dueOn: string; amountMinor: bigint } | null;
+  disbursedOn: string | null;
+  maturityOn: string | null;
+  term: number;
+  termUnit: string;
+  aprBps: number;
+  closedOnDate: boolean;
+}
+
 /** One live loan after the daily job's step for a business date. */
 export interface DailyLoanResult {
   loanId: string;
@@ -602,6 +635,48 @@ export class LoansService {
     if (!p) return null;
     const common = { per: p.per, graceDays: p.grace_days, capBpsOfPrincipal: p.cap_bps_of_principal };
     return p.type === 'fixed' ? { type: 'fixed', amountMinor: parse(p.amount, loan.currency).amountMinor, ...common } : { type: 'percent_of_arrears', valueBps: p.value_bps, ...common };
+  }
+
+  /**
+   * Every paid-out loan (live, closed or written off) as reporting sees it on `asOf`. One query each for loans,
+   * instalments and ledger balances, so a snapshot of thousands of loans stays cheap.
+   */
+  async portfolioRows(tx: Tx, asOf: string): Promise<PortfolioRow[]> {
+    const rows = await tx.select().from(loans).where(inArray(loans.state, ['ACTIVE', 'IN_ARREARS', 'CLOSED', 'WRITTEN_OFF'])).orderBy(loans.loanNumber);
+    if (!rows.length) return [];
+    const ids = rows.map((r) => r.id);
+    const schedule = await tx.select().from(installments).where(inArray(installments.loanId, ids)).orderBy(installments.seq);
+    const principal = await this.ledger.loanBalances(tx, ids, 'LOAN_PRINCIPAL_RECEIVABLE', asOf);
+    const harareDay = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Harare' }).format(d);
+    return rows.map((l) => {
+      const mine = schedule.filter((i) => i.loanId === l.id);
+      const owed: Record<Component, bigint> = { penalty: 0n, fee: 0n, interest: 0n, principal: 0n };
+      let arrears = 0n;
+      let paid = 0n;
+      let dueOnDate = 0n;
+      let next: PortfolioRow['nextDue'] = null;
+      for (const i of mine) {
+        const d = due(i);
+        const p = paidOf(i);
+        let left = 0n;
+        for (const c of COMPONENTS) {
+          owed[c] += d[c] - p[c];
+          left += d[c] - p[c];
+          paid += p[c];
+        }
+        if (left > 0n && i.dueOn < asOf) arrears += left;
+        if (i.dueOn === asOf) dueOnDate += COMPONENTS.reduce((s, c) => s + d[c], 0n);
+        if (left > 0n && i.dueOn >= asOf && !next) next = { dueOn: i.dueOn, amountMinor: left };
+      }
+      const snap = l.termsSnapshot as Partial<ProductDto>;
+      return {
+        loanId: l.id, loanNumber: l.loanNumber, borrowerId: l.borrowerId, branchId: l.branchId, productCode: snap.code ?? 'MIGRATED', productName: snap.name ?? 'Migrated loan',
+        segment: snap.segment ?? 'other', officerId: l.officerId, currency: l.currency, state: l.state, live: l.state === 'ACTIVE' || l.state === 'IN_ARREARS',
+        daysPastDue: l.daysPastDue, bucket: l.arrearsBucket, principalMinor: l.principalMinor, principalOutstandingMinor: principal.get(l.id) ?? 0n,
+        arrearsMinor: arrears, outstanding: owed, paidToDateMinor: paid, dueOnDateMinor: dueOnDate, nextDue: next, disbursedOn: l.disbursedOn, maturityOn: l.maturityOn,
+        term: l.term, termUnit: l.termUnit, aprBps: l.aprBps, closedOnDate: (l.state === 'CLOSED' || l.state === 'WRITTEN_OFF') && harareDay(l.stateChangedAt) === asOf,
+      };
+    });
   }
 
   /** What is still owed on one instalment (all components); 0 when paid or unknown. */

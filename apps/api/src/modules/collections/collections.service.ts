@@ -14,6 +14,7 @@ import { BorrowersService } from '../borrowers/index.js';
 import { userNames, type Principal } from '../identity/index.js';
 import { LoansService, type DailyLoanResult } from '../loans/index.js';
 import { GatewayService, PaymentsService } from '../payments/index.js';
+import { ReportsService } from '../reports/index.js';
 import { TenancyService } from '../tenancy/index.js';
 import { NotificationsService } from './notifications.service.js';
 
@@ -43,6 +44,7 @@ export class CollectionsService {
     private readonly borrowers: BorrowersService,
     private readonly notifications: NotificationsService,
     private readonly tenancy: TenancyService,
+    private readonly reports: ReportsService,
   ) {}
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -75,7 +77,7 @@ export class CollectionsService {
     });
     if (claimed) return this.runDto(claimed);
 
-    const stats = { loans: 0, recognised_minor: 0, penalties: 0, entered_arrears: 0, cured: 0, cases_opened: 0, cases_resolved: 0, promises_settled: 0, reminders_queued: 0, errors: 0 };
+    const stats = { snapshot_rows: 0, loans: 0, recognised_minor: 0, penalties: 0, entered_arrears: 0, cured: 0, cases_opened: 0, cases_resolved: 0, promises_settled: 0, reminders_queued: 0, errors: 0 };
     const { settings, lender } = await withTenant(this.db, tenantId, async (tx) => ({
       settings: await this.notifications.settingsIn(tx), lender: (await this.tenancy.getTenant(tx, tenantId))?.name ?? '',
     }));
@@ -109,6 +111,8 @@ export class CollectionsService {
     }
     // Cases whose loan left the live states (repaid, written off) by other means.
     stats.cases_resolved += await withTenant(this.db, tenantId, (tx) => this.resolveFinished(tx));
+    // The day's portfolio snapshot, once every loan has been aged (dashboards and PAR read it).
+    stats.snapshot_rows = await this.reports.snapshot(tenantId, asOf);
 
     const row = await withTenant(this.db, tenantId, async (tx) => {
       const [out] = await tx.update(dailyRuns).set({

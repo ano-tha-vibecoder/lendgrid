@@ -36,6 +36,7 @@ const NAV = [
   { href: '/loans', label: 'Loans', permission: 'loan.read' },
   { href: '/payments', label: 'Payments', permission: 'loan.read' },
   { href: '/collections', label: 'Collections', permission: 'loan.read' },
+  { href: '/reports', label: 'Reports', permission: 'report.read' },
   { href: '/products', label: 'Products', permission: 'product.read' },
   { href: '/ledger', label: 'Ledger', permission: 'ledger.read' },
   { href: '/devices', label: 'Devices', permission: 'device.manage' },
