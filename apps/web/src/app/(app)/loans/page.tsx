@@ -87,7 +87,7 @@ export default function LoansPage() {
                   <tr key={l.id} className="transition hover:bg-canvas/60">
                     <td className="px-4 py-3">
                       <Link href={`/loans/${l.id}`} className="font-mono font-semibold text-ink hover:text-forest-700 hover:underline">{l.loan_number}</Link>
-                      <div className="text-xs text-muted">{l.product_name}{l.legacy_number ? <> · was <span className="font-mono">{l.legacy_number}</span></> : null}</div>
+                      <div className="text-xs text-muted">{l.product_name}{l.product_name && l.legacy_number ? ' · ' : ''}{l.legacy_number ? <>was <span className="font-mono">{l.legacy_number}</span></> : null}</div>
                     </td>
                     <td className="px-4 py-3"><Link href={`/borrowers/${l.borrower.id}`} className="hover:underline">{l.borrower.name}</Link></td>
                     <td className="px-4 py-3 tabular-nums">{formatMoney(l.principal, l.currency)}</td>

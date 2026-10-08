@@ -26,6 +26,12 @@ disbursements, borrowers who pay on time, late, slip or stop), so the history en
 | `s11-reports.png` | Reports: portfolio by branch, officer performance, exports with control totals |
 | `s11-portfolio-by-officer.png` | Portfolio grouped by officer |
 | `s11-dashboard-mobile.png` | The dashboard at phone width |
+| `s12-migration-check.png` | Migrate a loan book: dry run of a synthetic 13-loan book (USD and ZiG): control totals per currency, each loan's computed vs stated balance, one mismatch, three rejections |
+| `s12-migration-problems.png` | The same review filtered to the rows that need attention |
+| `s12-migration-imported.png` | After importing: new loan numbers next to the old ones, and the import in the history |
+| `s12-loans-migrated.png` | Loans list with each migrated loan's old number; the "Migrate a loan book" link for admins |
+| `s12-migrated-loan.png` | A migrated loan in arrears (28 days late at the cutover): rebuilt schedule with the repaid instalment |
+| `s12-migration-mobile.png` | The migration page at phone width |
 | `dashboard.png`, `borrowers.png`, `applications.png`, `loans.png`, `products.png` | The main screens from earlier sprints, current state |
 
 To refresh them: run the API on a fresh PGlite database and `next dev`, add activity through the API, then capture

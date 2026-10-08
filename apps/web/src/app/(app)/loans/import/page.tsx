@@ -206,7 +206,7 @@ function RowsTable({ rows }: { rows: LoanImportRowDto[] }) {
   const m = (v: string | null, cur: string | null) => (v === null || !cur ? '–' : formatMoney(v, cur));
   return (
     <div className="mt-3 overflow-x-auto">
-      <table className="w-full min-w-[1000px] text-left text-xs">
+      <table className="w-full min-w-[1100px] text-left text-xs [&_td]:px-1.5 [&_th]:px-1.5 [&_td:first-child]:pl-0 [&_th:first-child]:pl-0">
         <thead className="text-muted">
           <tr>
             <th className="py-1 font-semibold">Line</th><th className="font-semibold">Old number</th><th className="font-semibold">Borrower</th><th className="font-semibold">Product</th>
@@ -215,7 +215,7 @@ function RowsTable({ rows }: { rows: LoanImportRowDto[] }) {
             <th className="text-right font-semibold">Days late</th><th className="pl-3 font-semibold">Outcome</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-line tabular-nums">
+        <tbody className="divide-y divide-line tabular-nums [&_td]:whitespace-nowrap [&_td:nth-child(3)]:whitespace-normal [&_td:last-child]:whitespace-normal">
           {rows.map((r) => {
             const diff = r.difference.principal_outstanding ?? r.difference.total_outstanding;
             return (

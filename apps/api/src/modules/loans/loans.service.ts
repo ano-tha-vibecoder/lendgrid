@@ -605,7 +605,7 @@ export class LoansService {
       productId: m.product.id, officerId: m.officerId, currency: cur, principalMinor: plan.principalMinor, term: m.term, termUnit: m.product.term_unit,
       termsSnapshot: m.product as unknown as Record<string, unknown>,
       offer: { migrated: true, legacy_number: m.legacyNumber, cutover_on: plan.cutoverOn },
-      aprBps: plan.aprBps, state: 'ACTIVE', offeredBy: m.userId, offerExpiresAt: acceptedAt, acceptedAt, disbursedOn: m.disbursedOn, maturityOn: plan.maturityOn,
+      aprBps: plan.aprBps, state: 'ACTIVE', offeredBy: m.userId, offeredAt: acceptedAt, offerExpiresAt: acceptedAt, acceptedAt, disbursedOn: m.disbursedOn, maturityOn: plan.maturityOn,
     });
     await tx.insert(installments).values(plan.installments.map((i) => {
       const full = COMPONENTS.every((c) => i.paid[c] === i.due[c]);
