@@ -85,6 +85,7 @@ jobs:
           DATABASE_URL: postgres://lendgrid_app:app@localhost:5432/lendgrid
           REDIS_URL: redis://localhost:6379
           WEB_ORIGIN: https://ci.lendgrid.invalid
+          PUBLIC_API_URL: https://ci.lendgrid.invalid
           JWT_SECRET: ci-jwt-secret-ci-jwt-secret-ci-jwt-secret
           DATA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
           # Not contacted by the smoke test; production config requires them.
