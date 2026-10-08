@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import type { DisbursementDto, FileUrlResponse, LoanDto } from '@lendgrid/schemas';
+import type { DisbursementDto, FileUrlResponse, LoanDto, NotificationDto } from '@lendgrid/schemas';
 import { useSession } from '@/components/app-shell';
 import { LoanStatePill } from '@/components/loans/loan-state-pill';
+import { BucketPill, NotificationList } from '@/components/collections/bits';
 import { LoanRepayments } from '@/components/payments/loan-repayments';
 import { Alert, Spinner } from '@/components/ui';
 import { ApiError } from '@/lib/api';
@@ -50,6 +51,7 @@ export default function LoanPage() {
       <div className="mt-2 flex flex-wrap items-center gap-3">
         <h1 className="font-mono text-2xl font-bold tracking-tight">{loan.loan_number}</h1>
         <LoanStatePill state={loan.state} />
+        {loan.aged_on && (loan.state === 'ACTIVE' || loan.state === 'IN_ARREARS') ? <BucketPill bucket={loan.arrears_bucket} dpd={loan.days_past_due} /> : null}
       </div>
       <p className="mt-1 text-sm text-muted">
         <Link href={`/borrowers/${loan.borrower.id}`} className="font-semibold text-forest-700 hover:underline">{loan.borrower.name}</Link> · {loan.product.name} (v{loan.product.version}) · {m(loan.principal)} over {loan.term} {loan.term_unit}s
@@ -113,6 +115,8 @@ export default function LoanPage() {
           {loan.state === 'OFFERED' && can('loan.offer') ? <AcceptPanel loan={loan} busy={busy} run={run} /> : null}
 
           {loan.state === 'PENDING_DISBURSEMENT' && !live && can('loan.disburse.create') ? <RequestPanel loan={loan} busy={busy} run={run} /> : null}
+
+          {loan.disbursed_on ? <Reminders loanId={loan.id} /> : null}
 
           {loan.disbursements.length ? (
             <Panel title="Payouts">
@@ -236,6 +240,14 @@ function CancelPanel({ loanId, busy, run }: { loanId: string; busy: boolean; run
       </div>
     </Panel>
   );
+}
+
+function Reminders({ loanId }: { loanId: string }) {
+  const { call } = useSession();
+  const [items, setItems] = useState<NotificationDto[] | null>(null);
+  useEffect(() => void call<{ data: NotificationDto[] }>(`/notifications?loan_id=${loanId}`).then((r) => setItems(r.data)).catch(() => setItems([])), [call, loanId]);
+  if (!items?.length) return null;
+  return <Panel title="Automated reminders"><NotificationList items={items.slice(0, 6)} /></Panel>;
 }
 
 function ContractLink({ fileId }: { fileId: string }) {

@@ -1,3 +1,4 @@
+import { CollectionActionRequest, PromiseToPayRequest, type CaseSummaryDto } from './collections.js';
 import { z } from 'zod';
 import { ApplicationCreateRequest } from './applications.js';
 import { BorrowerCreateRequest, BusinessProfile, ConsentCaptureRequest, FarmProfile, type BorrowerSummaryDto } from './borrowers.js';
@@ -37,6 +38,9 @@ export const MutationPayloads = {
   'consent.capture': z.object({ id: ClientId, borrower_id: z.uuid(), consent: ConsentCaptureRequest }),
   'application.create': z.intersection(z.object({ id: ClientId }), ApplicationCreateRequest),
   'application.submit': z.object({ application_id: z.uuid() }),
+  // Collections in the field (S10). Not money operations: payments are never taken offline.
+  'collection_action.create': z.object({ id: ClientId, case_id: z.uuid(), action: CollectionActionRequest }),
+  'ptp.create': z.object({ id: ClientId, case_id: z.uuid(), promise: PromiseToPayRequest }),
 } as const;
 export type MutationType = keyof typeof MutationPayloads;
 export const MUTATION_TYPES = Object.keys(MutationPayloads) as MutationType[];
@@ -89,6 +93,8 @@ export interface SyncPullResponse {
     products: ProductDto[] | null;
     /** Borrowers assigned to this officer, changed since the cursor (masked, like every list). */
     borrowers: PulledBorrowerDto[];
+    /** This officer's open collection cases, in priority order (the whole list each pull; it is short). */
+    worklist?: CaseSummaryDto[]; // optional: absent from servers before S10
   };
   next_cursor: string;
   /** More borrower changes are waiting: pull again with next_cursor. */

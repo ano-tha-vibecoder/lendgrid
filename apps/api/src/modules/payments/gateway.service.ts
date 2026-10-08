@@ -134,6 +134,25 @@ export class GatewayService {
     return { id: link.id, loan_id: link.loanId, url, amount: link.amountMinor === null ? null : fmt(link.amountMinor, target.currency), expires_at: link.expiresAt.toISOString(), sent_to: link.sentToMasked };
   }
 
+  /**
+   * A pay link for an automated reminder, inside the caller's transaction. Recorded as created by the loan's officer
+   * (there is no signed-in user); the token is returned only in the URL, never stored. Pass the org slug (looked up
+   * before the transaction: a second query outside it would wait on it, and on PGlite never finish).
+   */
+  async issueSystemLink(tx: Tx, tenantId: string, slug: string, loanId: string, createdBy: string, ttlDays = LINK_TTL_DAYS): Promise<string> {
+    const token = randomBytes(16).toString('base64url');
+    await tx.insert(paymentLinks).values({
+      id: newId(), tenantId, loanId, tokenHash: this.crypto.blindIndex(tenantId, 'paylink', token), amountMinor: null,
+      expiresAt: new Date(Date.now() + ttlDays * 86_400_000), createdBy,
+    });
+    return `${this.config.payPageUrl}/p/${slug}/${token}`;
+  }
+
+  /** The org slug for public URLs (call outside any open transaction). */
+  async slugOf(tenantId: string): Promise<string> {
+    return this.slug(tenantId);
+  }
+
   async page(slug: string, token: string): Promise<PayLinkPageDto> {
     const tenantId = await this.tenantFor(slug);
     return withTenant(this.db, tenantId, async (tx) => {

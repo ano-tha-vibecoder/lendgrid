@@ -6,6 +6,7 @@ const ts = (name: string) => timestamp(name, { withTimezone: true });
 
 export const LOAN_STATES = ['OFFERED', 'PENDING_DISBURSEMENT', 'ACTIVE', 'IN_ARREARS', 'CLOSED', 'WRITTEN_OFF', 'CANCELLED'] as const;
 export type LoanState = (typeof LOAN_STATES)[number];
+export const ARREARS_BUCKETS = ['0', '1-7', '8-30', '31-60', '61-90', '90+'] as const;
 export const DISBURSEMENT_CHANNELS = ['cash', 'bank', 'ecocash'] as const;
 export type DisbursementChannel = (typeof DISBURSEMENT_CHANNELS)[number];
 export const DISBURSEMENT_STATUSES = ['pending_approval', 'approved', 'sent', 'confirmed', 'failed', 'unknown', 'cancelled'] as const;
@@ -41,6 +42,9 @@ export const loans = pgTable('loans', {
   disbursedOn: date('disbursed_on'),
   maturityOn: date('maturity_on'),
   closeReason: text('close_reason'),
+  daysPastDue: integer('days_past_due').notNull().default(0),
+  arrearsBucket: text('arrears_bucket', { enum: ARREARS_BUCKETS }).notNull().default('0'),
+  agedOn: date('aged_on'),
   revision: integer('revision').notNull().default(1),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
@@ -62,6 +66,7 @@ export const installments = pgTable('installments', {
   penaltyPaidMinor: bigint('penalty_paid_minor', { mode: 'bigint' }).notNull().default(0n),
   status: text('status', { enum: ['pending', 'partially_paid', 'paid', 'overdue', 'waived'] }).notNull().default('pending'),
   paidOn: date('paid_on'),
+  recognisedOn: date('recognised_on'),
 });
 
 export const disbursements = pgTable('disbursements', {

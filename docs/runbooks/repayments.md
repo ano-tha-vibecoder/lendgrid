@@ -21,7 +21,8 @@ reference never posts twice.
   oldest instalment first; money beyond what is due prepays future instalments; anything beyond the whole schedule is
   an **overpayment** held on `LOAN_OVERPAYMENT`. A loan with nothing left to pay becomes `CLOSED` (`repaid`).
 - REPAYMENT entry, same transaction: Dr `COLLECTION_CLEARING:<CASH|BANK|PAYNOW>`; Cr `LOAN_PRINCIPAL_RECEIVABLE`;
-  interest/fees/penalties Cr their receivable for the part already accrued (from S10) and Cr income for the rest.
+  Cr `INTEREST_`/`FEE_`/`PENALTY_RECEIVABLE`. Income is recognised once, in full, when an instalment falls due (daily
+  job, INTEREST_DUE); interest paid before then shows as a credit on the receivable until that day.
   Idempotency key `payment:<provider>:<provider_ref>`.
 - Unmatched: Dr clearing / Cr `SUSPENSE`. Matching later (`POST /payments/:id/allocate`) posts Dr `SUSPENSE` / Cr the
   loan's components (`payment-allocate:<id>`), allocated as of the day the money arrived.

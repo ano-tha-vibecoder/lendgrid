@@ -128,9 +128,12 @@ export class BorrowersService implements OnModuleInit {
   }
 
   /** The same, inside the caller's transaction: receipts sent from a gateway notification have no principal. */
-  async smsContact(tx: Tx, id: string): Promise<{ phoneE164: string | null; verified: boolean; displayName: string }> {
+  async smsContact(tx: Tx, id: string): Promise<{ phoneE164: string | null; verified: boolean; displayName: string; firstName: string; language: 'en' | 'sn' | 'nd' }> {
     const r = await this.load(tx, id);
-    return { phoneE164: r.phoneE164, verified: r.phoneVerifiedAt !== null, displayName: r.displayName };
+    return {
+      phoneE164: r.phoneE164, verified: r.phoneVerifiedAt !== null, displayName: r.displayName, firstName: r.firstName ?? r.displayName.split(/\s+/)[0] ?? '',
+      language: r.preferredLanguage,
+    };
   }
 
   /**
@@ -142,6 +145,13 @@ export class BorrowersService implements OnModuleInit {
     const nationalId = r.nationalIdEnc ? formatNationalId(this.crypto.decrypt(r.nationalIdEnc, idAad(r.tenantId, r.id)).toString('utf8')) : null;
     await this.audit.logPiiAccess(tx, { tenantId: p.tenantId, actorId: p.userId, entityType: 'borrower', entityId: id, fields: ['national_id', 'phone', 'address'], ...(meta ? { meta } : {}) });
     return { name: r.displayName, nationalId, address: r.address, phone: r.phoneE164 };
+  }
+
+  /** The same inside the caller's transaction. */
+  async namesIn(tx: Tx, ids: string[]): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const rows = await tx.select({ id: borrowers.id, name: borrowers.displayName }).from(borrowers).where(inArray(borrowers.id, [...new Set(ids)]));
+    return new Map(rows.map((r) => [r.id, r.name]));
   }
 
   /** Display names for borrower ids (read models in other modules). */

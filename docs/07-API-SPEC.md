@@ -155,6 +155,16 @@ POST   /collections/cases/{id}/ptp           {amount, promised_on}
 PATCH  /collections/cases/{id}               {assigned_to, status}
 ```
 
+Implemented (S10): `GET /collections/worklist?assigned_to=me|all|unassigned|<user>&bucket=&status=` (`loan.read`),
+`GET /collections/cases/{id}` (actions, promises, reminders), `POST /collections/cases/{id}/actions`,
+`POST /collections/cases/{id}/ptp` (within 30 days; replaces an open promise), `PATCH /collections/cases/{id}
+{assigned_to?, status?: open|escalated|legal}` (`collection.write`), `GET|PUT /collections/settings` (contact hours,
+daily/weekly caps, reminder offsets; PUT needs `collection.manage`), `GET /notification-templates`,
+`PUT|DELETE /notification-templates/{code}/{language}` (`collection.manage`), `GET /notifications?loan_id=&borrower_id=`,
+`GET /collections/runs`, `POST /collections/run {as_of?}` and `POST /collections/dispatch {now?}` (`collection.run`;
+future `as_of` and `now` are refused in production). `GET /loans/{id}` adds `days_past_due`, `arrears_bucket`,
+`aged_on`. Sync: mutations `collection_action.create` and `ptp.create`; pull adds `changes.worklist`.
+
 ### 2.9 Reporting
 ```
 GET    /reports/portfolio?as_of=&group_by=branch|product|officer&currency=

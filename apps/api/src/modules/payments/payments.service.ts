@@ -24,7 +24,6 @@ export const COLLECTION_CLEARING: Record<PaymentProvider, string> = {
   cash: 'COLLECTION_CLEARING:CASH', bank: 'COLLECTION_CLEARING:BANK', ecocash: 'COLLECTION_CLEARING:ECOCASH', paynow: 'COLLECTION_CLEARING:PAYNOW',
 };
 const RECEIVABLE = { interest: 'INTEREST_RECEIVABLE', fee: 'FEE_RECEIVABLE', penalty: 'PENALTY_RECEIVABLE' } as const;
-const INCOME = { interest: 'INTEREST_INCOME', fee: 'FEE_INCOME', penalty: 'PENALTY_INCOME' } as const;
 
 /** One incoming payment, however it arrived. */
 export interface Incoming {
@@ -122,7 +121,7 @@ export class PaymentsService {
     const entry = await this.ledger.post(tx, {
       tenantId: inc.tenantId, entryType: 'REPAYMENT', effectiveOn: inc.receivedOn, loanId: target.id, source: { type: 'payment', id },
       memo: `${target.loanNumber} repayment (${inc.provider})`, postedBy: inc.capturedBy, idempotencyKey: key,
-      lines: [clearing, ...(await this.allocationCredits(tx, target.id, applied))],
+      lines: [clearing, ...this.allocationCredits(applied)],
     });
     const receiptNumber = await this.nextReceipt(tx, inc.receivedOn);
     const [row] = await tx.insert(payments).values({
@@ -202,7 +201,7 @@ export class PaymentsService {
       const entry = await this.ledger.post(tx, {
         tenantId: p.tenantId, entryType: 'REPAYMENT', effectiveOn: today, loanId, source: { type: 'payment', id },
         memo: `${target.loanNumber} repayment matched from suspense`, postedBy: p.userId, idempotencyKey: `payment-allocate:${id}`,
-        lines: [{ account: 'SUSPENSE', debit: amount, loanId: null }, ...(await this.allocationCredits(tx, loanId, applied))],
+        lines: [{ account: 'SUSPENSE', debit: amount, loanId: null }, ...this.allocationCredits(applied)],
       });
       const receiptNumber = await this.nextReceipt(tx, today);
       const [row] = await tx.update(payments).set({
@@ -402,23 +401,28 @@ export class PaymentsService {
     });
   }
 
+  /** Money received for a loan between two business dates (inclusive), not reversed: promise-to-pay checks. */
+  async paidBetween(tx: Tx, loanId: string, from: string, to: string): Promise<bigint> {
+    const [row] = await tx
+      .select({ total: sql<string>`coalesce(sum(${payments.amountMinor}), 0)::text` })
+      .from(payments)
+      .where(and(eq(payments.loanId, loanId), sql`${payments.status} <> 'reversed'`, sql`${payments.receivedOn} BETWEEN ${from} AND ${to}`));
+    return BigInt(row?.total ?? '0');
+  }
+
   // ---------------------------------------------------------------------------------------------------------------
   // Internals
 
   /**
-   * Credit lines for an allocation. Interest, fees and penalties settle their receivable first (once S10 accrues it),
-   * and are income at payment for the part not yet accrued; principal reduces the receivable; any excess is held.
+   * Credit lines for an allocation. Every component settles its receivable. Interest and fees become income once, in
+   * full, when the instalment falls due (the daily job's INTEREST_DUE entry), so a payment made before then leaves a
+   * credit on the receivable (received in advance) that the due-date entry clears. Any excess is held for the borrower.
    */
-  private async allocationCredits(tx: Tx, loanId: string, a: AppliedRepayment): Promise<PostingLine[]> {
+  private allocationCredits(a: AppliedRepayment): PostingLine[] {
     const lines: PostingLine[] = [];
     if (a.byComponent.principal.amountMinor > 0n) lines.push({ account: 'LOAN_PRINCIPAL_RECEIVABLE', credit: a.byComponent.principal });
     for (const c of ['penalty', 'fee', 'interest'] as const) {
-      const amt = a.byComponent[c];
-      if (amt.amountMinor <= 0n) continue;
-      const accrued = await this.ledger.loanBalance(tx, loanId, RECEIVABLE[c]);
-      const fromReceivable = accrued <= 0n ? 0n : accrued < amt.amountMinor ? accrued : amt.amountMinor;
-      if (fromReceivable > 0n) lines.push({ account: RECEIVABLE[c], credit: money(fromReceivable, amt.currency) });
-      if (amt.amountMinor - fromReceivable > 0n) lines.push({ account: INCOME[c], credit: money(amt.amountMinor - fromReceivable, amt.currency) });
+      if (a.byComponent[c].amountMinor > 0n) lines.push({ account: RECEIVABLE[c], credit: a.byComponent[c] });
     }
     if (a.overpayment.amountMinor > 0n) lines.push({ account: 'LOAN_OVERPAYMENT', credit: a.overpayment });
     return lines;

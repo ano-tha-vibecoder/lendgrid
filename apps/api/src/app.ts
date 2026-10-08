@@ -13,6 +13,7 @@ import { ProblemFilter } from './common/problem.filter.js';
 import { ApplicationsModule } from './modules/applications/index.js';
 import { AuditModule } from './modules/audit/index.js';
 import { BorrowersModule } from './modules/borrowers/index.js';
+import { CollectionsModule } from './modules/collections/index.js';
 import { DecisioningModule } from './modules/decisioning/index.js';
 import { FilesModule } from './modules/files/index.js';
 import { HealthModule } from './modules/health/health.controller.js';
@@ -30,7 +31,7 @@ class AppModule {
   static forRoot(config: AppConfig, database: Database, redis: Redis | null): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forRoot(config, database, redis), TenancyModule, AuditModule, IdentityModule, HealthModule, DecisioningModule, LedgerModule, ProductsModule, FilesModule, BorrowersModule, StatementsModule, ApplicationsModule, LoansModule, PaymentsModule, SyncModule],
+      imports: [CoreModule.forRoot(config, database, redis), TenancyModule, AuditModule, IdentityModule, HealthModule, DecisioningModule, LedgerModule, ProductsModule, FilesModule, BorrowersModule, StatementsModule, ApplicationsModule, LoansModule, PaymentsModule, CollectionsModule, SyncModule],
     };
   }
 }

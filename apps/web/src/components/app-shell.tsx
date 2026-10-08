@@ -10,7 +10,7 @@ import { Spinner } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 
-type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 interface Session {
   me: MeResponse;
@@ -35,6 +35,7 @@ const NAV = [
   { href: '/applications', label: 'Applications', permission: 'application.read' },
   { href: '/loans', label: 'Loans', permission: 'loan.read' },
   { href: '/payments', label: 'Payments', permission: 'loan.read' },
+  { href: '/collections', label: 'Collections', permission: 'loan.read' },
   { href: '/products', label: 'Products', permission: 'product.read' },
   { href: '/ledger', label: 'Ledger', permission: 'ledger.read' },
   { href: '/devices', label: 'Devices', permission: 'device.manage' },

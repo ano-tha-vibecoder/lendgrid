@@ -89,6 +89,10 @@ export interface LoanDto {
   principal_outstanding: string;
   /** Once paid out: what is owed, overdue and next due. */
   balances: LoanBalancesDto | null;
+  /** From the daily job (as of `aged_on`). */
+  days_past_due: number;
+  arrears_bucket: '0' | '1-7' | '8-30' | '31-60' | '61-90' | '90+';
+  aged_on: string | null;
   disbursements: DisbursementDto[];
   /** What must happen before the next step, in plain language. */
   blockers: string[];

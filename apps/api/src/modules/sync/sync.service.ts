@@ -10,8 +10,11 @@ import { DB } from '../../common/database.js';
 import type { RequestMeta } from '../audit/index.js';
 import { ApplicationsService } from '../applications/index.js';
 import { BorrowersService } from '../borrowers/index.js';
+import { CollectionsService } from '../collections/index.js';
 import { DevicesService, type Principal } from '../identity/index.js';
 import { ProductsService } from '../products/index.js';
+
+const can = (p: Principal, permission: string) => p.permissions.includes('*') || p.permissions.includes(permission);
 
 /** Problems that may clear up on their own: the client keeps the mutation and pushes it again later. */
 const RETRYABLE = new Set(['FILE_NOT_READY', 'RATE_LIMITED', 'INTERNAL', 'SMS_UNAVAILABLE']);
@@ -49,6 +52,7 @@ export class SyncService {
     private readonly borrowers: BorrowersService,
     private readonly products: ProductsService,
     private readonly applications: ApplicationsService,
+    private readonly collections: CollectionsService,
   ) {}
 
   async push(p: Principal, body: SyncPushRequest, meta: RequestMeta): Promise<SyncPushResponse> {
@@ -92,7 +96,7 @@ export class SyncService {
   async pull(p: Principal, q: SyncPullQuery): Promise<SyncPullResponse> {
     const cursor = decodeCursor(q.cursor);
     const { wipeRequested } = await withTenant(this.db, p.tenantId, (tx) => this.devices.assertUsable(tx, p, q.device_id, false));
-    if (wipeRequested) return { changes: { products: null, borrowers: [] }, next_cursor: q.cursor ?? encodeCursor(cursor), has_more: false, wipe: true };
+    if (wipeRequested) return { changes: { products: null, borrowers: [], worklist: [] }, next_cursor: q.cursor ?? encodeCursor(cursor), has_more: false, wipe: true };
 
     const live = await this.products.list(p, 'active');
     const fingerprint = createHash('sha256').update(live.map((x) => x.id).sort().join(',')).digest('base64url').slice(0, 16);
@@ -100,8 +104,9 @@ export class SyncService {
     const hasMore = borrowers.length > q.limit;
     const page = borrowers.slice(0, q.limit);
     const next: Cursor = { b: page.at(-1)?.change_seq ?? cursor.b, p: fingerprint };
+    const worklist = can(p, 'collection.write') ? await withTenant(this.db, p.tenantId, (tx) => this.collections.assignedTo(tx, p)) : [];
     await withTenant(this.db, p.tenantId, (tx) => this.devices.touch(tx, q.device_id));
-    return { changes: { products: fingerprint === cursor.p ? null : live, borrowers: page }, next_cursor: encodeCursor(next), has_more: hasMore, wipe: false };
+    return { changes: { products: fingerprint === cursor.p ? null : live, borrowers: page, worklist }, next_cursor: encodeCursor(next), has_more: hasMore, wipe: false };
   }
 
   private async apply(p: Principal, type: string, payload: unknown, meta: RequestMeta): Promise<Omit<SyncResult, 'mutation_id'>> {
@@ -149,6 +154,18 @@ export class SyncService {
           if (current.state !== 'DRAFT') return { status: 'duplicate', server_ids: { application_id: d.application_id } };
           await this.applications.submit(p, d.application_id, fieldMeta);
           return { status: 'applied', server_ids: { application_id: d.application_id } };
+        }
+        case 'collection_action.create': {
+          if (!can(p, 'collection.write')) return { status: 'rejected', error: { code: 'PERMISSION_DENIED', message: 'You cannot log collection contacts' } };
+          const d = parsed.data as { id: string; case_id: string; action: Parameters<CollectionsService['addAction']>[2] };
+          await this.collections.addAction(p, d.case_id, d.action, fieldMeta, d.id);
+          return { status: 'applied', server_ids: { action_id: d.id } };
+        }
+        case 'ptp.create': {
+          if (!can(p, 'collection.write')) return { status: 'rejected', error: { code: 'PERMISSION_DENIED', message: 'You cannot record promises to pay' } };
+          const d = parsed.data as { id: string; case_id: string; promise: Parameters<CollectionsService['promise']>[2] };
+          await this.collections.promise(p, d.case_id, d.promise, fieldMeta, d.id);
+          return { status: 'applied', server_ids: { promise_id: d.id } };
         }
       }
     } catch (err) {

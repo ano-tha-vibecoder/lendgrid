@@ -165,7 +165,8 @@ describe('field app offline capture and sync', () => {
 
   it('pulls only what changed since the cursor', async () => {
     const report = await engine.syncOnce();
-    expect(report.pulled).toEqual({ borrowers: 0, productsUpdated: false });
+    // Nothing changed since the cursor; the worklist (always sent whole) holds the seed's open case.
+    expect(report.pulled).toEqual({ borrowers: 0, productsUpdated: false, cases: 1 });
   });
 
   it('refuses unknown mutation types and invalid payloads per mutation, without failing the batch', async () => {

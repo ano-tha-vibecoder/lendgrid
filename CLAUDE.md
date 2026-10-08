@@ -24,6 +24,7 @@ pnpm dev                                                       # api :4000 + web
 pnpm test                                                      # all TS tests
 pnpm test:rls                                                  # tenant isolation suite (PGlite in-process; no Docker needed)
 pnpm --filter @lendgrid/api build && node apps/api/scripts/loadtest.mjs   # decisioning load test → docs/loadtest-results.md
+pnpm --filter @lendgrid/api build && node apps/api/dist/worker.js        # BullMQ worker: daily collections job + SMS dispatch (needs REDIS_URL; without it use POST /v1/collections/run)
 cd services/scoring && uv run pytest
 cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android   # field app dev build (see apps/field/README.md)
 ```
@@ -48,7 +49,7 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 - Keep PRs small; update docs when behaviour changes.
 
 ## First tasks (Sprint 0/1)
-1. [partial] Scaffold the monorepo per `docs/03-ARCHITECTURE.md` §3: `apps/api`, `apps/web`, `apps/field`, `services/scoring` and the packages exist; the BullMQ worker does not yet.
+1. [done] Scaffold the monorepo per `docs/03-ARCHITECTURE.md` §3: `apps/api`, `apps/web`, `apps/field`, `services/scoring`, the packages, and the BullMQ worker (`apps/api/src/worker.ts`, S10).
 2. [done] `packages/money` (Money type, parse/format, allocate-by-ratio with remainder handling).
 3. [done] `packages/loan-engine`: `generateSchedule`, `computeAPR`, `allocatePayment`. Partner fixtures go in `docs/fixtures/partner-schedules/` (format in its README); none exist yet.
 4. [done] Schema for §1 (tenancy/identity) + RLS helper + `pnpm test:rls`.
@@ -62,6 +63,7 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 12. [partial] Statement analyser (S7): `services/scoring` (FastAPI; `ecocash` + `generic_table` parsers, document tamper checks, `scripts/accuracy.py` for real samples kept in `.data/statement-samples`), migration `0008_statements.sql` (append-only statements, rows AES-GCM encrypted, score_runs.statement_id), `apps/api/src/modules/statements` (`POST/GET /borrowers/:id/statements`, `GET /statements/:id`; consent-gated; categorisation and features via packages/scoring), the latest parsed statement used at scoring, web statement panel on the borrower page. Verified on one real EcoCash statement; no ground-truth CSV or second format yet.
 13. [done] Disbursement and loans (S8): migration `0009_loans.sql` (loans with frozen offer terms and a state guard, installments, disbursements with maker≠checker CHECK, one live payout per loan, status guard; journal FKs to loans), `apps/api/src/modules/loans` (offer with key-facts SMS + 6-digit acceptance code, contract PDF via pdf-lib, `POST /loans/:id/disbursements` with Idempotency-Key, approve/confirm/check/cancel, DISBURSEMENT posting + schedule + ACTIVE in one transaction), payout provider interface with a sandbox simulator (no EcoCash B2C credentials yet), web `/loans`, `/loans/[id]`, offer panel on approved applications. Runbook `docs/runbooks/payouts.md`.
 14. [done] Repayments (S9): migration `0010_payments.sql` (payment_channels, payments unique on provider reference with a freeze/transition guard and maker≠checker reversal CHECK, payment_links (HMAC'd tokens), payment_checkouts, payment_imports, webhook_events; repaid loans can reopen), `apps/api/src/common/payment-gateway.ts` (Paynow: SHA-512 hash, mobile + web checkout, poll; deterministic simulator with Paynow test numbers), `apps/api/src/modules/payments` (manual capture, CSV import with dry run, suspense matching, maker-checker reversals, pay links, public `/p/:org/:token` checkout, `/webhooks/paynow/:org/:channel`, reconciliation), `LoansService.applyRepayment/undoRepayment/balances` (loan-engine allocation), receipt SMS, web `/payments`, `/reconciliation`, loan repayments panel, public pay page `/p/[org]/[token]`. Runbook `docs/runbooks/repayments.md`. No real Paynow credentials or worker yet.
+15. [done] Collections and notifications (S10): loan-engine `ageArrears`/`penaltyDue` (property-tested), migration `0011_collections.sql` (loan arrears columns, instalment `recognised_on`, daily_runs, notification_settings/templates/notifications, collection_cases/actions, promises_to_pay), `LoansService.runDaily` (INTEREST_DUE when due, overdue, penalty, aging), `apps/api/src/modules/collections` (daily job with catch-up, cases, promises, reminders T−3/0/+1/+7 with pay links, dispatcher with contact hours, daily/weekly caps, consent and paid checks; EN/SN/ND templates with tenant overrides), BullMQ worker (`dist/worker.js`, prod compose `worker`), sync `collection_action.create`/`ptp.create` + pulled worklist, field app worklist and case screens, web `/collections`, `/collections/[id]`, `/collections/settings`, arrears on the loan page. Runbook `docs/runbooks/collections.md`. Shona/Ndebele wording is a draft pending native review; no real SMS provider.
 
 ## Scoring conventions
 - `packages/scoring` and `LendGrid-demo/src/lib/{scorecard,scoring,statement,counterfactual}.ts` must stay identical in behaviour. Change both, and keep both parity tests green.
@@ -130,11 +132,18 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 - Not built yet: password reset, user invite/management, OpenAPI generation, shadcn/ui (web uses plain Tailwind for now), React Query.
 - Role permissions changed in S8 (`loan.offer` for officers and managers, `loan.disburse.create` for managers): existing local databases need `.data/pglite` deleted to pick them up.
 
+## Collections conventions
+- Arrears and penalties come only from loan-engine (`ageArrears`, `penaltyDue`), called from `LoansService.runDaily`. The daily job runs dates in order per tenant (`daily_runs` checkpoint) and keys every posting (`interest-due:<instalment>`, `penalty:<loan>:<date>`), so a rerun is a no-op.
+- Inside a transaction never call a service that opens its own `withTenant` or queries `this.db` directly: on PGlite (one connection) it deadlocks. Pass data in (e.g. the org slug for `issueSystemLink`) or use the `…In(tx)` variants.
+- Automated SMS go through `NotificationsService.queue` (dedupe key per purpose) and `dispatch` (contact hours, caps, consent, paid check); suppressed messages are kept with a reason. Receipts and OTPs are transactional and bypass the caps.
+- Wording lives in `DEFAULT_TEMPLATES` (packages/schemas) with tenant overrides; Shona and Ndebele are drafts until reviewed by native speakers. No threats, no third-party details, only what is due.
+- Role permissions changed in S10 (`collection.write` for officers and managers, `payment.link` for Collections; `collection.manage`/`collection.run` are Admin only): delete `.data/pglite` to pick them up.
+
 ## Repayment conventions
 - Every incoming payment goes through `PaymentsService.receive(tx, …)`: dedupe on `(provider, provider_ref)` (or the manual Idempotency-Key), allocate via `LoansService.applyRepayment` (loan-engine), post one REPAYMENT entry keyed `payment:<provider>:<ref>`, all in one transaction. Never write instalment paid amounts anywhere else.
 - Money nobody can place goes to SUSPENSE (Dr clearing / Cr SUSPENSE); matching posts Dr SUSPENSE / Cr components. Manual capture refuses instead of parking.
 - Gateway notifications: verify the hash, then poll the poll URL stored at checkout (never a URL from the request). Only Paid / Awaiting Delivery / Delivered count. A checkout is never re-sent; `unknown` resolves by polling.
-- Interest, fees and penalties credit their receivable for what S10 has accrued and income for the rest; principal credits the receivable; any excess is LOAN_OVERPAYMENT.
+- Every component of a repayment credits its receivable (principal, interest, fee, penalty); any excess is LOAN_OVERPAYMENT. Income is recognised only by the daily job: INTEREST_DUE (full scheduled interest and fees, on the due date, keyed `interest-due:<instalment>`) and PENALTY_CHARGE (`penalty:<loan>:<date>`). Never credit income from a payment.
 - Reversals are maker ≠ checker (`payment.reverse.approve`), reverse every entry of the payment and undo its allocation; a loan closed as `repaid` reopens.
 - Public URLs carry the org slug (`/p/:org/:token`, `/webhooks/paynow/:org/:channel`); resolve it with `TenancyService.resolveSlug` and work inside `withTenant`.
 - Role permissions changed in S9 (`payment.write`/`payment.link` for managers, `payment.link` for officers, `payment.reverse.approve` for Finance; `payment_channel.manage` is Admin only): delete `.data/pglite` to pick them up and get the Paynow sandbox channel.
