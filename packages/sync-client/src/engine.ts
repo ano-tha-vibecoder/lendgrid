@@ -1,7 +1,4 @@
-import type {
-  FileDto, MutationType, PresignRequest, PresignResponse, PulledBorrowerDto, ProductDto, SyncPullQuery, SyncPullResponse, SyncPushRequest,
-  SyncPushResponse, SyncResult,
-} from '@lendgrid/schemas';
+import type { CaseSummaryDto, FileDto, MutationType, PresignRequest, PresignResponse, ProductDto, PulledBorrowerDto, SyncPullQuery, SyncPullResponse, SyncPushRequest, SyncPushResponse, SyncResult } from '@lendgrid/schemas';
 
 /** The network is unreachable (airplane mode, no signal). Nothing was sent; try again later. */
 export class OfflineError extends Error {
@@ -65,7 +62,8 @@ export interface SyncStore {
   readFile(uri: string): Promise<Uint8Array>;
   getMeta(key: string): Promise<string | null>;
   setMeta(key: string, value: string): Promise<void>;
-  applyPull(borrowers: PulledBorrowerDto[], products: ProductDto[] | null): Promise<void>;
+  /** `worklist` is the officer's whole open-case list: replace what is stored. */
+  applyPull(borrowers: PulledBorrowerDto[], products: ProductDto[] | null, worklist: CaseSummaryDto[]): Promise<void>;
   /** Erase everything local: outbox, files, cached records, meta. */
   wipe(): Promise<void>;
 }
@@ -85,7 +83,7 @@ export interface SyncReport {
   wiped: boolean;
   pushed: { applied: number; duplicate: number; rejected: number; retry: number };
   files: { uploaded: number; rejected: number; waiting: number };
-  pulled: { borrowers: number; productsUpdated: boolean };
+  pulled: { borrowers: number; productsUpdated: boolean; cases: number };
 }
 
 const BATCH = 50;
@@ -130,7 +128,7 @@ export class SyncEngine {
   private async run(): Promise<SyncReport> {
     const report: SyncReport = {
       offline: false, wiped: false, pushed: { applied: 0, duplicate: 0, rejected: 0, retry: 0 }, files: { uploaded: 0, rejected: 0, waiting: 0 },
-      pulled: { borrowers: 0, productsUpdated: false },
+      pulled: { borrowers: 0, productsUpdated: false, cases: 0 },
     };
     try {
       await this.pushAll(report);
@@ -215,10 +213,11 @@ export class SyncEngine {
         await this.wipe(report);
         return;
       }
-      await this.store.applyPull(res.changes.borrowers, res.changes.products);
+      await this.store.applyPull(res.changes.borrowers, res.changes.products, res.changes.worklist ?? []);
       await this.store.setMeta(CURSOR, res.next_cursor);
       report.pulled.borrowers += res.changes.borrowers.length;
       report.pulled.productsUpdated ||= res.changes.products !== null;
+      report.pulled.cases = (res.changes.worklist ?? []).length;
       if (!res.has_more) return;
     }
   }

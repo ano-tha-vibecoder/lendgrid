@@ -12,7 +12,10 @@ import {
   borrowers,
   branches,
   businesses,
+  collectionActions,
+  collectionCases,
   consents,
+  dailyRuns,
   creditDecisions,
   decisionSignoffs,
   devices,
@@ -28,12 +31,16 @@ import {
   kycChecks,
   ledgerAccounts,
   loanProducts,
+  notificationSettings,
+  notificationTemplates,
+  notifications,
   paymentChannels,
   paymentCheckouts,
   paymentImports,
   paymentLinks,
   payments,
   phoneVerifications,
+  promisesToPay,
   scoreRuns,
   syncMutations,
   roles,
@@ -52,17 +59,17 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   'Branch Manager': [
     'role.read', 'borrower.read', 'borrower.write', 'application.read', 'application.approve', 'loan.read', 'report.read',
     'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'borrower.view_pii', 'device.manage', 'application.verify',
-    'loan.offer', 'loan.disburse.create', 'payment.write', 'payment.link',
+    'loan.offer', 'loan.disburse.create', 'payment.write', 'payment.link', 'collection.write',
   ],
   'Loan Officer': [
     'borrower.read', 'borrower.write', 'application.read', 'application.write', 'loan.read', 'application.score', 'application.decide',
-    'product.read', 'loan.offer', 'payment.link',
+    'product.read', 'loan.offer', 'payment.link', 'collection.write',
   ],
   'Credit Analyst': [
     'borrower.read', 'borrower.view_pii', 'application.read', 'application.approve', 'loan.read',
     'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'application.verify',
   ],
-  Collections: ['borrower.read', 'loan.read', 'collection.write', 'product.read'],
+  Collections: ['borrower.read', 'loan.read', 'collection.write', 'payment.link', 'product.read'],
   Finance: [
     'loan.read', 'loan.disburse.create', 'loan.disburse.approve', 'payment.write', 'payment.link', 'payment.reverse.approve', 'report.read', 'product.read', 'ledger.read',
   ],
@@ -325,7 +332,7 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
       await tx.insert(journalLines).values([
         { tenantId: t.id, entryId: repaymentEntryId, accountId: usd('COLLECTION_CLEARING:CASH'), loanId, currency: 'USD', debitMinor: 5_500n },
         { tenantId: t.id, entryId: repaymentEntryId, accountId: usd('LOAN_PRINCIPAL_RECEIVABLE'), loanId, currency: 'USD', creditMinor: 5_000n },
-        { tenantId: t.id, entryId: repaymentEntryId, accountId: usd('INTEREST_INCOME'), loanId, currency: 'USD', creditMinor: 500n },
+        { tenantId: t.id, entryId: repaymentEntryId, accountId: usd('INTEREST_RECEIVABLE'), loanId, currency: 'USD', creditMinor: 500n },
       ]);
       await tx.update(installments).set({ principalPaidMinor: 5_000n, interestPaidMinor: 500n, status: 'paid', paidOn: '2026-09-08' })
         .where(and(eq(installments.loanId, loanId), eq(installments.seq, 1)));
@@ -370,6 +377,32 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
       await tx.insert(webhookEvents).values({
         id: newId(), tenantId: t.id, channelId, provider: 'paynow', externalRef: checkoutId, providerStatus: 'Failed',
         payload: { reference: checkoutId, status: 'Failed' }, processedAt: new Date('2026-09-16T08:00:00Z'), outcome: 'failed',
+      });
+
+      // Collections: contact rules, a Shona wording override, a reminder that went out, the last daily run, and a
+      // case for the seed loan (instalment 2 was missed) with a call and a broken promise.
+      await tx.insert(notificationSettings).values({ tenantId: t.id, updatedBy: adminId });
+      await tx.insert(notificationTemplates).values({
+        id: newId(), tenantId: t.id, code: 'REMINDER_DUE', language: 'sn', updatedBy: adminId,
+        body: 'Mhoro {{first_name}}, nhasi ({{due_on}}) mubhadharo we{{amount}} wechikwereti {{loan_number}}. Bhadharai pano: {{pay_link}}',
+      });
+      await tx.insert(notifications).values({
+        id: newId(), tenantId: t.id, borrowerId: traderId, loanId, templateCode: 'REMINDER_DUE', language: 'en', dedupeKey: `seed:reminder:${loanId}`,
+        bodyRendered: 'Seed reminder', status: 'sent', scheduledFor: new Date('2026-09-15T06:00:00Z'), expiresAt: new Date('2026-09-15T16:00:00Z'),
+        sentAt: new Date('2026-09-15T06:00:01Z'), attempts: 1,
+      });
+      await tx.insert(dailyRuns).values({ tenantId: t.id, asOf: '2026-09-30', status: 'done', finishedAt: new Date('2026-09-30T04:00:00Z'), stats: { loans: 1 } });
+      const caseId = newId();
+      await tx.insert(collectionCases).values({
+        id: caseId, tenantId: t.id, loanId, borrowerId: traderId, assignedTo: officerId, priorityScore: 10, status: 'open', openedOn: '2026-09-16',
+        lastActionAt: new Date('2026-09-18T09:00:00Z'),
+      });
+      await tx.insert(collectionActions).values({
+        id: newId(), tenantId: t.id, caseId, type: 'call', outcome: 'ptp', note: 'Will pay after market day', userId: officerId, performedAt: new Date('2026-09-18T09:00:00Z'),
+      });
+      await tx.insert(promisesToPay).values({
+        id: newId(), tenantId: t.id, caseId, loanId, amountMinor: 5_500n, currency: 'USD', promisedOn: '2026-09-20', madeOn: '2026-09-18', status: 'broken',
+        settledOn: '2026-09-21', createdBy: officerId,
       });
     });
   }

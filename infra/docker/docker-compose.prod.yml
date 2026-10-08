@@ -27,7 +27,7 @@ services:
   api:
     image: ${API_IMAGE:?set API_IMAGE}
     restart: unless-stopped
-    environment:
+    environment: &api-env
       NODE_ENV: production
       DATABASE_URL: postgres://lendgrid_app:${APP_DB_PASSWORD:?}@postgres:5432/lendgrid
       REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379
@@ -59,6 +59,18 @@ services:
       minio: { condition: service_healthy }
       clamav: { condition: service_healthy }
       scoring: { condition: service_healthy }
+
+  # Background jobs (BullMQ): the daily collections job at 05:00 Harare and SMS dispatch every 5 minutes.
+  worker:
+    image: ${API_IMAGE:?set API_IMAGE}
+    restart: unless-stopped
+    command: ["node", "dist/worker.js"]
+    environment: *api-env
+    # The image's healthcheck probes the HTTP port, which the worker does not open.
+    healthcheck: { disable: true }
+    depends_on:
+      api: { condition: service_healthy }
+      redis: { condition: service_healthy }
 
   # Statement extraction (Python). Internal only: no ports, reachable from the API over the compose network.
   scoring:

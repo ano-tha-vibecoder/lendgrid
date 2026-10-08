@@ -2,7 +2,7 @@ import * as Crypto from 'expo-crypto';
 import { File } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import * as SQLite from 'expo-sqlite';
-import type { ProductDto, PulledBorrowerDto, SyncResult } from '@lendgrid/schemas';
+import type { CaseSummaryDto, ProductDto, PulledBorrowerDto, SyncResult } from '@lendgrid/schemas';
 import type { OutboxFile, OutboxMutation, SyncStore } from '@lendgrid/sync-client';
 
 const KEY = 'lg.db-key';
@@ -32,6 +32,7 @@ export async function openLocalDb(): Promise<SQLite.SQLiteDatabase> {
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS borrowers (id TEXT PRIMARY KEY, data TEXT NOT NULL, change_seq INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS products (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS cases (id TEXT PRIMARY KEY, data TEXT NOT NULL, priority INTEGER NOT NULL);
   `);
   return db;
 }
@@ -139,7 +140,7 @@ export class SqliteSyncStore implements SyncStore {
     await this.db.runAsync('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
   }
 
-  async applyPull(borrowers: PulledBorrowerDto[], products: ProductDto[] | null): Promise<void> {
+  async applyPull(borrowers: PulledBorrowerDto[], products: ProductDto[] | null, worklist: CaseSummaryDto[]): Promise<void> {
     await this.db.withTransactionAsync(async () => {
       for (const b of borrowers) {
         await this.db.runAsync(
@@ -147,11 +148,18 @@ export class SqliteSyncStore implements SyncStore {
           b.id, JSON.stringify(b), Number(b.change_seq),
         );
       }
+      await this.db.runAsync('DELETE FROM cases');
+      for (const c of worklist) await this.db.runAsync('INSERT INTO cases (id, data, priority) VALUES (?, ?, ?)', c.id, JSON.stringify(c), c.priority_score);
       if (products) {
         await this.db.runAsync('DELETE FROM products');
         for (const p of products) await this.db.runAsync('INSERT INTO products (id, data) VALUES (?, ?)', p.id, JSON.stringify(p));
       }
     });
+  }
+
+  /** The officer's open collection cases from the last pull, highest priority first. */
+  async worklist(): Promise<CaseSummaryDto[]> {
+    return (await this.db.getAllAsync<{ data: string }>('SELECT data FROM cases ORDER BY priority DESC')).map((r) => JSON.parse(r.data) as CaseSummaryDto);
   }
 
   async liveProducts(): Promise<ProductDto[]> {
@@ -171,6 +179,6 @@ export class SqliteSyncStore implements SyncStore {
         // already gone
       }
     }
-    await this.db.execAsync('DELETE FROM outbox; DELETE FROM files; DELETE FROM meta; DELETE FROM borrowers; DELETE FROM products;');
+    await this.db.execAsync('DELETE FROM outbox; DELETE FROM files; DELETE FROM meta; DELETE FROM borrowers; DELETE FROM products; DELETE FROM cases;');
   }
 }

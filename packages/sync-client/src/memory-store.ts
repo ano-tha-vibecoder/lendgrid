@@ -1,4 +1,4 @@
-import type { ProductDto, PulledBorrowerDto, SyncResult } from '@lendgrid/schemas';
+import type { CaseSummaryDto, ProductDto, PulledBorrowerDto, SyncResult } from '@lendgrid/schemas';
 import type { OutboxFile, OutboxMutation, SyncStore } from './engine.js';
 
 /** In-memory SyncStore for tests and the web preview. Same semantics as the SQLite store in apps/field. */
@@ -9,6 +9,7 @@ export class MemorySyncStore implements SyncStore {
   meta = new Map<string, string>();
   borrowers = new Map<string, PulledBorrowerDto>();
   products: ProductDto[] = [];
+  worklist: CaseSummaryDto[] = [];
   private seq = 0;
 
   async addMutation(m: Omit<OutboxMutation, 'seq'>): Promise<number> {
@@ -61,9 +62,10 @@ export class MemorySyncStore implements SyncStore {
     this.meta.set(key, value);
   }
 
-  async applyPull(borrowers: PulledBorrowerDto[], products: ProductDto[] | null): Promise<void> {
+  async applyPull(borrowers: PulledBorrowerDto[], products: ProductDto[] | null, worklist: CaseSummaryDto[]): Promise<void> {
     for (const b of borrowers) this.borrowers.set(b.id, b);
     if (products) this.products = products;
+    this.worklist = worklist;
   }
 
   async wipe(): Promise<void> {
@@ -73,5 +75,6 @@ export class MemorySyncStore implements SyncStore {
     this.meta.clear();
     this.borrowers.clear();
     this.products = [];
+    this.worklist = [];
   }
 }

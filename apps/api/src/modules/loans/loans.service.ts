@@ -2,7 +2,7 @@ import { randomInt, timingSafeEqual } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { disbursements, installments, loans, newId, withTenant, type Db, type DisbursementChannel, type StoredAllocation, type Tx } from '@lendgrid/db';
-import { allocatePayment, DEFAULT_ALLOCATION_ORDER, type Component } from '@lendgrid/loan-engine';
+import { ageArrears, allocatePayment, DEFAULT_ALLOCATION_ORDER, penaltyDue, type ArrearsBucket, type Component, type PenaltyRuleMinor } from '@lendgrid/loan-engine';
 import { money, parse, toDecimalString, type Money } from '@lendgrid/money';
 import type {
   DisbursementCreateRequest, DisbursementDto, InstallmentDto, LoanBalancesDto, LoanDto, LoanStateDto, LoanSummaryDto, OfferKeyFacts, ProductDto, SimulationDto,
@@ -35,6 +35,26 @@ export interface RepaymentTarget {
   borrowerId: string;
   currency: string;
   state: Loan['state'];
+}
+
+/** One live loan after the daily job's step for a business date. */
+export interface DailyLoanResult {
+  loanId: string;
+  loanNumber: string;
+  borrowerId: string;
+  officerId: string;
+  currency: string;
+  state: Loan['state'];
+  enteredArrears: boolean;
+  cured: boolean;
+  daysPastDue: number;
+  bucket: ArrearsBucket;
+  overdueMinor: bigint;
+  outstandingMinor: bigint;
+  recognisedMinor: bigint;
+  penaltyMinor: bigint;
+  /** Unpaid instalments, for reminders. */
+  unpaid: { seq: number; dueOn: string; outstandingMinor: bigint }[];
 }
 
 /** The result of applying a repayment to a loan's schedule (amounts in the loan's currency). */
@@ -426,6 +446,8 @@ export class LoansService {
     );
     await this.writePaid(tx, schedule, allocation.lines.map((l) => ({ seq: l.seq, component: l.component, minor: l.amount.amountMinor })), asOf);
     const closed = await this.closeIfRepaid(tx, loan);
+    // Re-age as of the last aging date so a payment that clears the arrears takes the loan out of them at once.
+    if (!closed) await this.reage(tx, loanId, loan.agedOn ?? asOf);
     return { lines: allocation.lines, byComponent: allocation.byComponent, overpayment: allocation.overpayment, closed };
   }
 
@@ -467,6 +489,135 @@ export class LoansService {
       },
       overdue: fmt(overdue, cur), next_due: next, overpayment: fmt(held > 0n ? held : 0n, cur),
     };
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Daily job (called by the collections module, one transaction per loan and business date)
+
+  /** Live loans in id order after `afterId` (keyset pages for the daily job). */
+  async liveLoanIds(tx: Tx, afterId: string | null, limit: number): Promise<string[]> {
+    const rows = await tx.select({ id: loans.id }).from(loans)
+      .where(and(inArray(loans.state, ['ACTIVE', 'IN_ARREARS']), afterId ? sql`${loans.id} > ${afterId}` : undefined))
+      .orderBy(loans.id).limit(limit);
+    return rows.map((r) => r.id);
+  }
+
+  /** States of loans by id (collections resolves cases of loans that closed or were written off). */
+  async states(tx: Tx, ids: readonly string[]): Promise<Map<string, Loan['state']>> {
+    if (!ids.length) return new Map();
+    const rows = await tx.select({ id: loans.id, state: loans.state }).from(loans).where(inArray(loans.id, [...new Set(ids)]));
+    return new Map(rows.map((r) => [r.id, r.state]));
+  }
+
+  /**
+   * The daily step for one loan and business date, idempotent per date: recognise interest and fees falling due
+   * (INTEREST_DUE, keyed per instalment), mark missed instalments overdue, age the loan (loan-engine ageArrears;
+   * ACTIVE ⇄ IN_ARREARS), and charge the product's penalty when the date is a penalty date (PENALTY_CHARGE, keyed per
+   * loan and date; loan-engine penaltyDue, capped). Run dates in order: the job catches up missed days one by one.
+   */
+  async runDaily(tx: Tx, loanId: string, asOf: string): Promise<DailyLoanResult | null> {
+    const loan = await this.load(tx, loanId, true);
+    if (loan.state !== 'ACTIVE' && loan.state !== 'IN_ARREARS') return null;
+    const cur = loan.currency;
+    const schedule = await tx.select().from(installments).where(eq(installments.loanId, loanId)).orderBy(installments.seq).for('update');
+    await this.ledger.ensureChart(tx, loan.tenantId, cur);
+
+    // 1. Income when due: the full scheduled interest and fees of each instalment, once.
+    let recognised = 0n;
+    for (const i of schedule) {
+      if (i.recognisedOn || i.dueOn > asOf) continue;
+      const lines = [
+        ...(i.interestDueMinor > 0n ? [{ account: 'INTEREST_RECEIVABLE', debit: money(i.interestDueMinor, cur) }, { account: 'INTEREST_INCOME', credit: money(i.interestDueMinor, cur) }] : []),
+        ...(i.feeDueMinor > 0n ? [{ account: 'FEE_RECEIVABLE', debit: money(i.feeDueMinor, cur) }, { account: 'FEE_INCOME', credit: money(i.feeDueMinor, cur) }] : []),
+      ];
+      if (lines.length) {
+        await this.ledger.post(tx, {
+          tenantId: loan.tenantId, entryType: 'INTEREST_DUE', effectiveOn: i.dueOn, loanId, source: { type: 'installment', id: i.id },
+          memo: `${loan.loanNumber} instalment ${i.seq} due`, postedBy: null, idempotencyKey: `interest-due:${i.id}`, lines,
+        });
+      }
+      recognised += i.interestDueMinor + i.feeDueMinor;
+      await tx.update(installments).set({ recognisedOn: asOf }).where(eq(installments.id, i.id));
+      i.recognisedOn = asOf;
+    }
+
+    // 2. Missed instalments are overdue from the day after they fall due.
+    for (const i of schedule) {
+      if (i.status !== 'paid' && i.status !== 'waived' && i.status !== 'overdue' && i.dueOn < asOf) {
+        await tx.update(installments).set({ status: 'overdue' }).where(eq(installments.id, i.id));
+        i.status = 'overdue';
+      }
+    }
+
+    // 3. Penalty for this date, on the overdue principal, interest and fees (never on penalties), within the cap.
+    const left = (i: Installment) => { const d = due(i); const p = paidOf(i); return { penalty: d.penalty - p.penalty, base: d.fee - p.fee + d.interest - p.interest + d.principal - p.principal }; };
+    const aged = ageArrears(schedule.map((i) => ({ seq: i.seq, dueOn: i.dueOn, outstandingMinor: left(i).base + left(i).penalty })), asOf);
+    const rule = this.penaltyRule(loan);
+    const overdueBase = schedule.filter((i) => i.dueOn < asOf).reduce((s, i) => s + left(i).base, 0n);
+    const charged = schedule.reduce((s, i) => s + i.penaltyDueMinor, 0n);
+    const penalty = penaltyDue(rule, { currency: cur as 'USD' | 'ZWG', principalMinor: loan.principalMinor, oldestDueOn: aged.oldestDueOn, overdueBaseMinor: overdueBase, chargedMinor: charged }, asOf);
+    if (penalty.amountMinor > 0n) {
+      const target = schedule.find((i) => i.dueOn === aged.oldestDueOn && left(i).base > 0n) ?? schedule.find((i) => i.dueOn === aged.oldestDueOn)!;
+      const entry = await this.ledger.post(tx, {
+        tenantId: loan.tenantId, entryType: 'PENALTY_CHARGE', effectiveOn: asOf, loanId, source: { type: 'installment', id: target.id },
+        memo: `${loan.loanNumber} late-payment penalty`, postedBy: null, idempotencyKey: `penalty:${loanId}:${asOf}`,
+        lines: [{ account: 'PENALTY_RECEIVABLE', debit: penalty }, { account: 'PENALTY_INCOME', credit: penalty }],
+      });
+      if (!entry.replayed) {
+        await tx.update(installments).set({ penaltyDueMinor: target.penaltyDueMinor + penalty.amountMinor, status: 'overdue', paidOn: null }).where(eq(installments.id, target.id));
+        target.penaltyDueMinor += penalty.amountMinor;
+      }
+    }
+
+    // 4. Age (penalties count towards what is overdue, not towards the date).
+    const before = loan.state;
+    const after = await this.reage(tx, loanId, asOf, schedule);
+    const unpaid = schedule.map((i) => ({ seq: i.seq, dueOn: i.dueOn, outstandingMinor: left(i).base + left(i).penalty })).filter((i) => i.outstandingMinor > 0n);
+    return {
+      loanId, loanNumber: loan.loanNumber, borrowerId: loan.borrowerId, officerId: loan.officerId, currency: cur, state: after.state,
+      enteredArrears: before === 'ACTIVE' && after.state === 'IN_ARREARS', cured: before === 'IN_ARREARS' && after.state === 'ACTIVE',
+      daysPastDue: after.daysPastDue, bucket: after.bucket, overdueMinor: after.overdueMinor, outstandingMinor: unpaid.reduce((s, i) => s + i.outstandingMinor, 0n),
+      recognisedMinor: recognised, penaltyMinor: penalty.amountMinor, unpaid,
+    };
+  }
+
+  /** Recomputes days past due, bucket and ACTIVE/IN_ARREARS as of a date. */
+  private async reage(tx: Tx, loanId: string, asOf: string, schedule?: Installment[]): Promise<{ state: Loan['state']; daysPastDue: number; bucket: ArrearsBucket; overdueMinor: bigint }> {
+    const [loan] = await tx.select().from(loans).where(eq(loans.id, loanId));
+    const rows = schedule ?? (await tx.select().from(installments).where(eq(installments.loanId, loanId)));
+    const a = ageArrears(rows.map((i) => {
+      const d = due(i);
+      const p = paidOf(i);
+      return { seq: i.seq, dueOn: i.dueOn, outstandingMinor: COMPONENTS.reduce((s, c) => s + d[c] - p[c], 0n) };
+    }), asOf);
+    let state = loan!.state;
+    if (state === 'ACTIVE' && a.daysPastDue > 0) state = 'IN_ARREARS';
+    else if (state === 'IN_ARREARS' && a.daysPastDue === 0) state = 'ACTIVE';
+    await tx.update(loans).set({ daysPastDue: a.daysPastDue, arrearsBucket: a.bucket, agedOn: asOf, ...(state !== loan!.state ? { state } : {}) }).where(eq(loans.id, loanId));
+    return { state, daysPastDue: a.daysPastDue, bucket: a.bucket, overdueMinor: a.overdueMinor };
+  }
+
+  private penaltyRule(loan: Loan): PenaltyRuleMinor | null {
+    const p = (loan.termsSnapshot as Partial<ProductDto>).penalty;
+    if (!p) return null;
+    const common = { per: p.per, graceDays: p.grace_days, capBpsOfPrincipal: p.cap_bps_of_principal };
+    return p.type === 'fixed' ? { type: 'fixed', amountMinor: parse(p.amount, loan.currency).amountMinor, ...common } : { type: 'percent_of_arrears', valueBps: p.value_bps, ...common };
+  }
+
+  /** What is still owed on one instalment (all components); 0 when paid or unknown. */
+  async installmentOutstanding(tx: Tx, loanId: string, seq: number): Promise<bigint> {
+    const [i] = await tx.select().from(installments).where(and(eq(installments.loanId, loanId), eq(installments.seq, seq)));
+    if (!i) return 0n;
+    const d = due(i);
+    const p = paidOf(i);
+    return COMPONENTS.reduce((s, c) => s + d[c] - p[c], 0n);
+  }
+
+  /** Loan numbers, currencies and arrears for ids (collections read models). */
+  async arrearsOf(tx: Tx, ids: readonly string[]): Promise<Map<string, { loanNumber: string; currency: string; state: Loan['state']; daysPastDue: number; bucket: Loan['arrearsBucket']; officerId: string; agedOn: string | null }>> {
+    if (!ids.length) return new Map();
+    const rows = await tx.select().from(loans).where(inArray(loans.id, [...new Set(ids)]));
+    return new Map(rows.map((r) => [r.id, { loanNumber: r.loanNumber, currency: r.currency, state: r.state, daysPastDue: r.daysPastDue, bucket: r.arrearsBucket, officerId: r.officerId, agedOn: r.agedOn }]));
   }
 
   /** Loan numbers for ids (read models in other modules). */
@@ -548,7 +699,8 @@ export class LoansService {
       const l = await this.load(tx, id);
       return {
         loan: l,
-        balances: l.disbursedOn ? await this.balances(tx, id, todayInHarare()) : null,
+        // As of the later of today and the last aging, so the amounts match the days late shown with them.
+        balances: l.disbursedOn ? await this.balances(tx, id, l.agedOn && l.agedOn > todayInHarare() ? l.agedOn : todayInHarare()) : null,
         schedule: await tx.select().from(installments).where(eq(installments.loanId, id)).orderBy(installments.seq),
         ds: await tx.select().from(disbursements).where(eq(disbursements.loanId, id)).orderBy(desc(disbursements.createdAt)),
         outstanding: await this.ledger.loanBalance(tx, id, 'LOAN_PRINCIPAL_RECEIVABLE'),
@@ -573,7 +725,8 @@ export class LoansService {
         seq: i.seq, due_on: i.dueOn, principal: fmt(i.principalDueMinor, cur), interest: fmt(i.interestDueMinor, cur), fee: fmt(i.feeDueMinor, cur),
         penalty: fmt(i.penaltyDueMinor, cur), total: fmt(total(i), cur), paid: fmt(paid(i), cur), status: i.status,
       })),
-      principal_outstanding: fmt(outstanding, cur), balances, disbursements: disbursementsDto, blockers: this.blockers(loan, ds), created_at: loan.createdAt.toISOString(),
+      principal_outstanding: fmt(outstanding, cur), balances, days_past_due: loan.daysPastDue, arrears_bucket: loan.arrearsBucket, aged_on: loan.agedOn,
+      disbursements: disbursementsDto, blockers: this.blockers(loan, ds), created_at: loan.createdAt.toISOString(),
     };
   }
 

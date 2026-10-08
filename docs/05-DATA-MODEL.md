@@ -567,6 +567,14 @@ CREATE TABLE payment_links (
 
 ## 8. Collections, notifications, audit, outbox
 
+S10 (migration 0011) implements `collection_cases` (one live case per loan; `borrower_id`, `opened_on`, `resolution`,
+`next_action_on`), `collection_actions` (append-only; outcomes add `not_home`, `other`), `promises_to_pay` (`loan_id`,
+`made_on`, `paid_minor`, `settled_on`, status adds `cancelled`), `notification_templates` (tenant overrides only; platform
+defaults live in code), `notifications` (with `dedupe_key`, `language`, `expires_at`, suppression reasons `outside_hours`,
+`frequency_cap`, `consent_revoked`, `no_verified_phone`, `reminders_off`, `paid`), plus `notification_settings` (contact
+hours, caps, reminder offsets) and `daily_runs` (the daily job's checkpoint). Loans gain `days_past_due`,
+`arrears_bucket`, `aged_on`; instalments gain `recognised_on`.
+
 ```sql
 CREATE TABLE collection_cases (
   id uuid PRIMARY KEY,

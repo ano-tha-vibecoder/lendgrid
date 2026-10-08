@@ -86,6 +86,9 @@ export default function BorrowersScreen() {
                 <Button title="Sync" kind="secondary" onPress={sync} busy={syncing} />
               </View>
             </View>
+            <View style={{ marginTop: 8 }}>
+              <Button title="Collections worklist" kind="secondary" onPress={() => router.push('/collections')} />
+            </View>
           </View>
         }
         ListEmptyComponent={<Text style={[styles.muted, { textAlign: 'center', marginTop: 40 }]}>No borrowers yet. Pull down to sync.</Text>}

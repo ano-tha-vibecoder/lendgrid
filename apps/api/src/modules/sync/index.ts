@@ -4,6 +4,7 @@ import { ZodPipe } from '../../common/zod.pipe.js';
 import type { RequestMeta } from '../audit/index.js';
 import { ApplicationsModule } from '../applications/index.js';
 import { BorrowersModule } from '../borrowers/index.js';
+import { CollectionsModule } from '../collections/index.js';
 import { CurrentPrincipal, IdentityModule, ReqMeta, RequirePermission, type Principal } from '../identity/index.js';
 import { ProductsModule } from '../products/index.js';
 import { SyncService } from './sync.service.js';
@@ -27,5 +28,5 @@ class SyncController {
   }
 }
 
-@Module({ imports: [IdentityModule, BorrowersModule, ProductsModule, ApplicationsModule], controllers: [SyncController], providers: [SyncService] })
+@Module({ imports: [IdentityModule, BorrowersModule, ProductsModule, ApplicationsModule, CollectionsModule], controllers: [SyncController], providers: [SyncService] })
 export class SyncModule {}

@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
-import { tenantDirectory, tenants, type Db, type Tx } from '@lendgrid/db';
+import { tenantDirectory, tenants, withTenant, type Db, type Tx } from '@lendgrid/db';
 import { DB } from '../../common/database.js';
 
 export interface TenantSummary {
@@ -26,6 +26,17 @@ export class TenancyService {
   async slugFor(tenantId: string): Promise<string | null> {
     const [row] = await this.db.select({ slug: tenantDirectory.slug }).from(tenantDirectory).where(eq(tenantDirectory.tenantId, tenantId));
     return row?.slug ?? null;
+  }
+
+  /** Tenants that are trading (trial or active), for background jobs. Reads the directory, then each tenant in its own context. */
+  async operationalTenantIds(): Promise<string[]> {
+    const ids = (await this.db.select({ tenantId: tenantDirectory.tenantId }).from(tenantDirectory)).map((r) => r.tenantId);
+    const out: string[] = [];
+    for (const id of ids) {
+      const t = await withTenant(this.db, id, (tx) => this.getTenant(tx, id));
+      if (t && this.isOperational(t)) out.push(id);
+    }
+    return out;
   }
 
   /** Reads the current tenant inside a withTenant transaction. */

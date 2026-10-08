@@ -11,7 +11,8 @@ Covers the single-host Docker stack in `infra/docker/docker-compose.prod.yml` (s
 | api | `lendgrid-api` | Refuses to start in production without Redis, an https `WEB_ORIGIN` and a real Postgres |
 | migrate | `lendgrid-api` | Runs `migrate.js` as `lendgrid_owner` and exits; the API waits for it to succeed |
 | postgres | `postgres:16` | `postgres-init.prod.sh` creates `lendgrid_app` (LOGIN, NOBYPASSRLS) on first start |
-| redis | `redis:7` | Password-protected, AOF on. Holds rate-limit counters (BullMQ later) |
+| worker | `lendgrid-api` | `node dist/worker.js`: BullMQ jobs, the daily collections job at 05:00 Harare and SMS dispatch every 5 minutes (docs/runbooks/collections.md). Same environment as the API; no HTTP port, so no healthcheck |
+| redis | `redis:7` | Password-protected, AOF on. Rate-limit counters and the BullMQ job queue |
 | minio, minio-init | `minio/minio`, `minio/mc` | Private bucket `lendgrid-files` for ID photos, signatures, statements. Browsers reach it only via `files.$DOMAIN` with presigned URLs |
 | clamav | `clamav/clamav:1.4` | Scans every upload before it can be used. First start downloads signatures (several minutes); the API waits for it |
 | backup | `postgres:16` | Daily `pg_dump`, 14-day retention in `BACKUP_DIR` |

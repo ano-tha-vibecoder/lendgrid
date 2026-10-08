@@ -17,6 +17,7 @@ import { TenancyModule } from '../tenancy/index.js';
 import { GatewayService } from './gateway.service.js';
 import { PaymentsService } from './payments.service.js';
 
+export { GatewayService } from './gateway.service.js';
 export { PaymentsService } from './payments.service.js';
 
 const uuid = () => new ParseUUIDPipe();
@@ -172,6 +173,6 @@ class WebhooksController {
   imports: [AuditModule, BorrowersModule, LedgerModule, LoansModule, TenancyModule],
   controllers: [PaymentsController, PayLinkController, WebhooksController],
   providers: [PaymentsService, GatewayService],
-  exports: [PaymentsService],
+  exports: [PaymentsService, GatewayService],
 })
 export class PaymentsModule {}

@@ -132,7 +132,7 @@ describe('manual capture', () => {
     expect(lines).toEqual(expect.arrayContaining([
       ['COLLECTION_CLEARING:CASH', first.total, '0.00'],
       ['LOAN_PRINCIPAL_RECEIVABLE', '0.00', pay.body.allocation.by_component.principal],
-      ['INTEREST_INCOME', '0.00', pay.body.allocation.by_component.interest],
+      ['INTEREST_RECEIVABLE', '0.00', pay.body.allocation.by_component.interest], // income comes when the instalment falls due
     ]));
     expect(await balanced()).toBe(true);
     const receipt = sms().filter((m) => m.to === phone && m.text.includes(pay.body.receipt_number));
