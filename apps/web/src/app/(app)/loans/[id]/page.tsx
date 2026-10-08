@@ -247,7 +247,7 @@ function Reminders({ loanId }: { loanId: string }) {
   const [items, setItems] = useState<NotificationDto[] | null>(null);
   useEffect(() => void call<{ data: NotificationDto[] }>(`/notifications?loan_id=${loanId}`).then((r) => setItems(r.data)).catch(() => setItems([])), [call, loanId]);
   if (!items?.length) return null;
-  return <Panel title="Automated reminders"><NotificationList items={items.slice(0, 6)} /></Panel>;
+  return <Panel title="Automated reminders"><NotificationList items={items} /></Panel>;
 }
 
 function ContractLink({ fileId }: { fileId: string }) {

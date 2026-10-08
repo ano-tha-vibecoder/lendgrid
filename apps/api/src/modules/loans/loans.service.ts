@@ -614,10 +614,10 @@ export class LoansService {
   }
 
   /** Loan numbers, currencies and arrears for ids (collections read models). */
-  async arrearsOf(tx: Tx, ids: readonly string[]): Promise<Map<string, { loanNumber: string; currency: string; state: Loan['state']; daysPastDue: number; bucket: Loan['arrearsBucket']; officerId: string }>> {
+  async arrearsOf(tx: Tx, ids: readonly string[]): Promise<Map<string, { loanNumber: string; currency: string; state: Loan['state']; daysPastDue: number; bucket: Loan['arrearsBucket']; officerId: string; agedOn: string | null }>> {
     if (!ids.length) return new Map();
     const rows = await tx.select().from(loans).where(inArray(loans.id, [...new Set(ids)]));
-    return new Map(rows.map((r) => [r.id, { loanNumber: r.loanNumber, currency: r.currency, state: r.state, daysPastDue: r.daysPastDue, bucket: r.arrearsBucket, officerId: r.officerId }]));
+    return new Map(rows.map((r) => [r.id, { loanNumber: r.loanNumber, currency: r.currency, state: r.state, daysPastDue: r.daysPastDue, bucket: r.arrearsBucket, officerId: r.officerId, agedOn: r.agedOn }]));
   }
 
   /** Loan numbers for ids (read models in other modules). */
@@ -699,7 +699,8 @@ export class LoansService {
       const l = await this.load(tx, id);
       return {
         loan: l,
-        balances: l.disbursedOn ? await this.balances(tx, id, todayInHarare()) : null,
+        // As of the later of today and the last aging, so the amounts match the days late shown with them.
+        balances: l.disbursedOn ? await this.balances(tx, id, l.agedOn && l.agedOn > todayInHarare() ? l.agedOn : todayInHarare()) : null,
         schedule: await tx.select().from(installments).where(eq(installments.loanId, id)).orderBy(installments.seq),
         ds: await tx.select().from(disbursements).where(eq(disbursements.loanId, id)).orderBy(desc(disbursements.createdAt)),
         outstanding: await this.ledger.loanBalance(tx, id, 'LOAN_PRINCIPAL_RECEIVABLE'),

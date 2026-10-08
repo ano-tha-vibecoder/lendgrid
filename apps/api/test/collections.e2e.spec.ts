@@ -171,6 +171,12 @@ describe('daily job (harare)', () => {
     expect(detail.promises[0]).toMatchObject({ status: 'kept', paid: '10.00' });
     await request(http).post(`/v1/collections/cases/${c.id}/ptp`).set(as('harare', 'officer')).send({ amount: '10.00', promised_on: addDays(today, 40) }).expect(422);
     await request(http).post(`/v1/collections/cases/${c.id}/actions`).set(as('harare', 'manager')).send({ type: 'call', outcome: 'no_answer' }).expect(201);
+
+    // Referred to legal: people only from now on, no automated reminders.
+    await request(http).patch(`/v1/collections/cases/${c.id}`).set(as('harare', 'manager')).send({ status: 'legal' }).expect(200);
+    const before = (await request(http).get(`/v1/notifications?loan_id=${id}`).set(as('harare', 'manager')).expect(200)).body.data.length;
+    for (let x = addDays(d, 2); x <= addDays(d, 15); x = addDays(x, 1)) await run('harare', x);
+    expect((await request(http).get(`/v1/notifications?loan_id=${id}`).set(as('harare', 'manager')).expect(200)).body.data.length).toBe(before);
   });
 
   it('the field app logs a visit and a promise offline; replays apply once; the pull carries the worklist', async () => {

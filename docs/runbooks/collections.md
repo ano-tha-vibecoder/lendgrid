@@ -25,7 +25,8 @@ run (at most 62 days back), in order, and for each ACTIVE or IN_ARREARS loan in 
 6. **Promises:** an open promise whose date has passed is `kept`, `partially_kept` or `broken` by what was paid from the
    day it was made to the promised date.
 7. **Reminders:** T−3, due day, T+1 and T+7 (tenant setting), each with a fresh pay link, in the borrower's language.
-   No overdue reminders while a promise is open.
+   No overdue reminders while a promise is open, and none at all once a case is referred to legal. The due-date
+   wordings quote that instalment; the week-late wording quotes the total overdue.
 
 `daily_runs` keeps one row per date. `done` dates are skipped; `failed` (some loans errored) are retried on the next
 run; every step is keyed, so rerunning a date changes nothing. Watch the run history on Collections → Reminders and

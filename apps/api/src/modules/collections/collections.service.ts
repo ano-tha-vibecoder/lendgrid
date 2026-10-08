@@ -162,6 +162,9 @@ export class CollectionsService {
   /** T−3, due day, T+1 and T+7 (tenant-configurable) reminders, each with a fresh pay link. */
   private async reminderStep(tx: Tx, tenantId: string, slug: string, r: DailyLoanResult, asOf: string, s: NotificationSettingsDto, lender: string): Promise<number> {
     if (!s.reminders_enabled || !r.unpaid.length) return 0;
+    // A case referred to legal is handled by people only: no automated chasers.
+    const [legal] = await tx.select({ id: collectionCases.id }).from(collectionCases).where(and(eq(collectionCases.loanId, r.loanId), eq(collectionCases.status, 'legal')));
+    if (legal) return 0;
     const [promise] = await tx.select({ id: promisesToPay.id }).from(promisesToPay).where(and(eq(promisesToPay.loanId, r.loanId), eq(promisesToPay.status, 'open')));
     let queued = 0;
     for (const i of r.unpaid) {
@@ -169,7 +172,8 @@ export class CollectionsService {
       if (!s.reminder_offsets.includes(offset)) continue;
       const code: TemplateCode = offset < 0 ? 'REMINDER_BEFORE' : offset === 0 ? 'REMINDER_DUE' : offset < 7 ? 'REMINDER_LATE' : 'REMINDER_ARREARS';
       if (promise && offset > 0) continue; // the borrower has promised a date: no overdue chasers until it passes
-      const amount = offset > 0 ? r.overdueMinor : i.outstandingMinor;
+      // "Due on <date>" wording quotes that instalment; the week-late wording quotes everything overdue.
+      const amount = code === 'REMINDER_ARREARS' ? r.overdueMinor : i.outstandingMinor;
       const dedupeKey = `reminder:${offset}:${r.loanId}:${i.seq}`;
       const link = await this.gateways.issueSystemLink(tx, tenantId, slug, r.loanId, r.officerId);
       const fresh = await this.notifications.queue(tx, {
@@ -310,7 +314,7 @@ export class CollectionsService {
     const out: CaseSummaryDto[] = [];
     for (const c of rows) {
       const a = arrears.get(c.loanId)!;
-      const b = await this.loans.balances(tx, c.loanId, today);
+      const b = await this.loans.balances(tx, c.loanId, a.agedOn && a.agedOn > today ? a.agedOn : today);
       const ptp = promises.find((x) => x.caseId === c.id);
       out.push({
         id: c.id, loan: { id: c.loanId, loan_number: a.loanNumber, currency: a.currency as 'USD' | 'ZWG' }, borrower: { id: c.borrowerId, name: names.get(c.borrowerId) ?? '' },

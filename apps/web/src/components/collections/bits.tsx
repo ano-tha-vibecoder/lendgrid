@@ -1,3 +1,6 @@
+'use client';
+
+import { useState } from 'react';
 import type { ArrearsBucketDto, CaseStatusDto, NotificationDto } from '@lendgrid/schemas';
 import { formatDate } from '@/lib/format';
 
@@ -31,11 +34,17 @@ const SUPPRESSED: Record<string, string> = {
   no_verified_phone: 'held back: no verified number', reminders_off: 'held back: reminders off', paid: 'not needed: already paid',
 };
 
-export function NotificationList({ items }: { items: NotificationDto[] }) {
+/** Newest first; long histories (a loan months in arrears) are folded to the latest few. */
+export function NotificationList({ items, show = 6 }: { items: NotificationDto[]; show?: number }) {
+  const [all, setAll] = useState(false);
   if (!items.length) return <p className="text-sm text-muted">No automated messages yet.</p>;
+  const sent = items.filter((n) => n.status === 'sent').length;
+  const held = items.filter((n) => n.status === 'suppressed').length;
   return (
+    <>
+    <p className="mb-2 text-xs text-muted">{sent} sent · {held} held back by the contact rules</p>
     <ul className="space-y-2 text-sm">
-      {items.map((n) => (
+      {(all ? items : items.slice(0, show)).map((n) => (
         <li key={n.id} className="rounded-xl border border-line p-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold">{TEMPLATE_LABEL[n.template_code] ?? n.template_code} · {n.language.toUpperCase()}</span>
@@ -43,9 +52,15 @@ export function NotificationList({ items }: { items: NotificationDto[] }) {
               {n.status === 'sent' ? `Sent ${formatDate(n.sent_at!)}` : n.status === 'queued' ? `Queued for ${formatDate(n.scheduled_for)}` : n.status === 'suppressed' ? SUPPRESSED[n.suppression_reason ?? ''] ?? 'held back' : n.status}
             </span>
           </div>
-          <p className="mt-1 text-ink-soft">{n.body}</p>
+          <p className="mt-1 text-ink-soft [overflow-wrap:anywhere]">{n.body}</p>
         </li>
       ))}
     </ul>
+    {items.length > show ? (
+      <button type="button" onClick={() => setAll(!all)} className="mt-2 text-sm font-semibold text-forest-700 hover:underline">
+        {all ? 'Show fewer' : `Show all ${items.length}`}
+      </button>
+    ) : null}
+    </>
   );
 }
