@@ -17,6 +17,8 @@ Dumps on the same disk as the database are not a backup. Sync `BACKUP_DIR` off t
 2. `infra/scripts/restore-test.sh <file>`: restores into a throwaway Postgres 16 container and checks the migration version, row counts, newest audit row and that every tenant table still has RLS.
 3. Record the date, dump name, duration and output in the ops log. A failed restore is an incident.
 
+CI runs the same script on every build against a dump of the seeded database (`integration` job), with `EXPECT_MIGRATION` set to the latest migration; it also fails if any tenant's ledger does not balance after the restore.
+
 ## Restoring production
 
 1. Declare an incident (incident-response.md). Stop writes: `docker compose stop api`.

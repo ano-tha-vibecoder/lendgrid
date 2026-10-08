@@ -41,6 +41,8 @@ export interface RepaymentTarget {
 export interface PortfolioRow {
   loanId: string;
   loanNumber: string;
+  /** Migrated loans: the old system's number. */
+  legacyNumber: string | null;
   borrowerId: string;
   branchId: string | null;
   productCode: string;
@@ -792,7 +794,7 @@ export class LoansService {
       }
       const snap = l.termsSnapshot as Partial<ProductDto>;
       return {
-        loanId: l.id, loanNumber: l.loanNumber, borrowerId: l.borrowerId, branchId: l.branchId, productCode: snap.code ?? 'MIGRATED', productName: snap.name ?? 'Migrated loan',
+        loanId: l.id, loanNumber: l.loanNumber, legacyNumber: l.legacyNumber, borrowerId: l.borrowerId, branchId: l.branchId, productCode: snap.code ?? 'MIGRATED', productName: snap.name ?? 'Migrated loan',
         segment: snap.segment ?? 'other', officerId: l.officerId, currency: l.currency, state: l.state, live: l.state === 'ACTIVE' || l.state === 'IN_ARREARS',
         daysPastDue: l.daysPastDue, bucket: l.arrearsBucket, principalMinor: l.principalMinor, principalOutstandingMinor: principal.get(l.id) ?? 0n,
         arrearsMinor: arrears, outstanding: owed, paidToDateMinor: paid, dueOnDateMinor: dueOnDate, nextDue: next, disbursedOn: l.disbursedOn, maturityOn: l.maturityOn,

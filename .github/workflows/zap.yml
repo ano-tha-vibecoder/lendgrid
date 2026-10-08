@@ -49,8 +49,10 @@ jobs:
           NODE_ENV: production
           DATABASE_URL: postgres://lendgrid_app:app@localhost:5432/lendgrid
           REDIS_URL: redis://localhost:6379
-          WEB_ORIGIN: http://localhost:3000
-          PUBLIC_API_URL: http://localhost:3000
+          # Production config demands https origins; the browser-facing origin is irrelevant here (the scan goes through
+          # the web app's same-origin /v1 proxy, server to server).
+          WEB_ORIGIN: https://zap.lendgrid.invalid
+          PUBLIC_API_URL: https://zap.lendgrid.invalid
           JWT_SECRET: ci-jwt-secret-ci-jwt-secret-ci-jwt-secret
           DATA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
           FILE_STORAGE: s3

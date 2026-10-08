@@ -183,6 +183,19 @@ rbz_return, currency, as_of?}` (synchronous, 201 with the export; default as of 
 `GET /exports/{id}/url` (short-lived link, audited) (`report.export`). Every report carries `par_definition`.
 Not yet: vintages, audit-log export.
 
+### 2.9a Loan-book migration (go-live)
+```
+POST   /loan-imports    {csv, cutover_on, filename?, tolerance = "1.00", accept_mismatches = false, dry_run = true}
+                        dry run → 200 {id: null, rows[], totals, by_currency}; real run needs Idempotency-Key → 200 {id, ...}
+GET    /loan-imports    → previous imports with control totals
+```
+Implemented (S12), `loan.migrate` (Admin only). One CSV of live loans as at the close of `cutover_on` (columns in
+`LOAN_IMPORT_COLUMNS`, packages/schemas; template on `/loans/import`). Each row: outcome `ready|imported|mismatch|
+duplicate|rejected`, masked borrower, computed balances (principal outstanding, interest and fees due, total
+outstanding, days past due), stated balances and the difference. One file is one transaction. Loans keep the old
+number (`legacy_number`, searchable via `GET /loans?loan_number=`, matched in payment references). Runbook:
+docs/runbooks/go-live.md §3.
+
 ### 2.10 Field sync
 ```
 POST   /sync/push   { device_id, batch_id, mutations: [ {mutation_id, type, entity, payload, client_ts} ] }
@@ -270,4 +283,4 @@ Scoring result (via `GET /applications/{id}/score-runs`):
 ```
 
 ## 5. Error codes (non-exhaustive)
-`TENANT_SUSPENDED`, `PERMISSION_DENIED`, `APPROVAL_LIMIT_EXCEEDED`, `MAKER_CHECKER_VIOLATION`, `CONSENT_MISSING`, `INVALID_STATE_TRANSITION`, `CURRENCY_MISMATCH`, `IDEMPOTENCY_CONFLICT`, `DUPLICATE_BORROWER`, `PRODUCT_NOT_ACTIVE`, `AMOUNT_OUT_OF_RANGE`, `DSR_CAP_EXCEEDED`, `PROVIDER_UNAVAILABLE`, `PAYMENT_ALREADY_ALLOCATED`.
+`TENANT_SUSPENDED`, `PERMISSION_DENIED`, `APPROVAL_LIMIT_EXCEEDED`, `MAKER_CHECKER_VIOLATION`, `CONSENT_MISSING`, `INVALID_STATE_TRANSITION`, `CURRENCY_MISMATCH`, `IDEMPOTENCY_CONFLICT`, `DUPLICATE_BORROWER`, `PRODUCT_NOT_ACTIVE`, `AMOUNT_OUT_OF_RANGE`, `DSR_CAP_EXCEEDED`, `PROVIDER_UNAVAILABLE`, `PAYMENT_ALREADY_ALLOCATED`, `LOAN_REPAID` (migration row repaid in full), `IMPORT_CONFLICT` (two imports raced).

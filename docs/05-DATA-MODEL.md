@@ -684,6 +684,11 @@ CREATE TABLE portfolio_snapshots (          -- daily pre-aggregates for dashboar
   PRIMARY KEY (tenant_id, as_of, branch_id, product_id, currency)
 );
 
+-- S12 (migration 0013): loan_imports (one row per committed loan-book import: cutover date, row counts, control
+-- totals per currency; append-only). loans.legacy_number (unique per tenant) + loans.import_id, both NULL together and
+-- frozen by the loan guard. journal_entries.entry_type adds OPENING_BALANCE (one per migrated loan, keyed
+-- migration:<legacy_number>, against equity account MIGRATION_OPENING). consents.channel adds legacy_import.
+
 CREATE TABLE api_clients (                  -- M2
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL,
