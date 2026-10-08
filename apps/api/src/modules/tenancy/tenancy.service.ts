@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
-import { tenantDirectory, tenants, withTenant, type Db, type Tx } from '@lendgrid/db';
+import { branches, tenantDirectory, tenants, withTenant, type Db, type Tx } from '@lendgrid/db';
 import { DB } from '../../common/database.js';
 
 export interface TenantSummary {
@@ -37,6 +37,12 @@ export class TenancyService {
       if (t && this.isOperational(t)) out.push(id);
     }
     return out;
+  }
+
+  /** Branch names and codes by id, inside a withTenant transaction (reports). */
+  async branchesIn(tx: Tx): Promise<Map<string, { code: string; name: string }>> {
+    const rows = await tx.select({ id: branches.id, code: branches.code, name: branches.name }).from(branches);
+    return new Map(rows.map((r) => [r.id, { code: r.code, name: r.name }]));
   }
 
   /** Reads the current tenant inside a withTenant transaction. */

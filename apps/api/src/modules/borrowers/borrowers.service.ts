@@ -147,6 +147,13 @@ export class BorrowersService implements OnModuleInit {
     return { name: r.displayName, nationalId, address: r.address, phone: r.phoneE164 };
   }
 
+  /** Gender per borrower, for portfolio monitoring (female share) only. Never a scoring input (CLAUDE.md rule 9). */
+  async gendersIn(tx: Tx, ids: string[]): Promise<Map<string, string | null>> {
+    if (!ids.length) return new Map();
+    const rows = await tx.select({ id: borrowers.id, gender: borrowers.gender }).from(borrowers).where(inArray(borrowers.id, [...new Set(ids)]));
+    return new Map(rows.map((r) => [r.id, r.gender]));
+  }
+
   /** The same inside the caller's transaction. */
   async namesIn(tx: Tx, ids: string[]): Promise<Map<string, string>> {
     if (!ids.length) return new Map();

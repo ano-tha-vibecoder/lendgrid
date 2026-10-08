@@ -11,10 +11,10 @@ export const BORROWER_TYPES = ['individual', 'business', 'group'] as const;
 export const CONSENT_PURPOSES = ['data_processing', 'credit_bureau_check', 'statement_analysis', 'marketing', 'credit_bureau_reporting'] as const;
 export type ConsentPurpose = (typeof CONSENT_PURPOSES)[number];
 export const FILE_KINDS = [
-  'id_front', 'id_back', 'selfie', 'proof_of_residence', 'stall_photo', 'farm_photo', 'statement', 'contract', 'signature', 'consent_recording', 'other',
+  'id_front', 'id_back', 'selfie', 'proof_of_residence', 'stall_photo', 'farm_photo', 'statement', 'contract', 'signature', 'consent_recording', 'other', 'export',
 ] as const;
-export const FILE_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'audio/mpeg', 'audio/mp4'] as const;
-export const FILE_OWNER_TYPES = ['borrower', 'application', 'loan', 'kyc', 'statement', 'consent'] as const;
+export const FILE_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'audio/mpeg', 'audio/mp4', 'text/csv'] as const;
+export const FILE_OWNER_TYPES = ['borrower', 'application', 'loan', 'kyc', 'statement', 'consent', 'export'] as const;
 
 export const borrowers = pgTable('borrowers', {
   id: uuid('id').primaryKey(),

@@ -106,6 +106,14 @@ export class FilesService {
     return { url: await this.storage.presignGet(row.storageKey, DOWNLOAD_TTL_S), expires_at: new Date(Date.now() + DOWNLOAD_TTL_S * 1000).toISOString() };
   }
 
+  /** Short-lived link to a usable file of this owner, for the module that owns it (which records the access). */
+  async linkFor(tenantId: string, fileId: string, owner: { type: Row['ownerType']; id: string }): Promise<FileUrlResponse> {
+    const row = await withTenant(this.db, tenantId, async (tx) => (await tx.select().from(files).where(eq(files.id, fileId)))[0]);
+    if (!row || row.ownerType !== owner.type || row.ownerId !== owner.id) throw new AppError(404, 'NOT_FOUND', 'File not found');
+    if (!fileUsable(row)) throw new AppError(409, 'FILE_NOT_READY', 'This file is not available');
+    return { url: await this.storage.presignGet(row.storageKey, DOWNLOAD_TTL_S), expires_at: new Date(Date.now() + DOWNLOAD_TTL_S * 1000).toISOString() };
+  }
+
   /** Inside a caller's transaction: the file exists, belongs to this owner and is usable (e.g. consent evidence). */
   async assertUsableFor(tx: Tx, fileId: string, ownerType: Row['ownerType'], ownerId: string): Promise<void> {
     const [r] = await tx.select().from(files).where(eq(files.id, fileId));

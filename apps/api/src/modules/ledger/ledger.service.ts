@@ -171,6 +171,19 @@ export class LedgerService {
     return BigInt(row?.balance ?? '0');
   }
 
+  /** Debits minus credits on one chart account per loan, for entries effective on or before `asOf` (reporting). */
+  async loanBalances(tx: Tx, loanIds: readonly string[], code: string, asOf: string): Promise<Map<string, bigint>> {
+    if (!loanIds.length) return new Map();
+    const rows = await tx
+      .select({ loanId: journalLines.loanId, balance: sql<string>`coalesce(sum(${journalLines.debitMinor} - ${journalLines.creditMinor}), 0)::text` })
+      .from(journalLines)
+      .innerJoin(ledgerAccounts, eq(ledgerAccounts.id, journalLines.accountId))
+      .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+      .where(and(inArray(journalLines.loanId, [...loanIds]), eq(ledgerAccounts.code, code), lte(journalEntries.effectiveOn, asOf)))
+      .groupBy(journalLines.loanId);
+    return new Map(rows.map((r) => [r.loanId!, BigInt(r.balance)]));
+  }
+
   /** Debits minus credits on one chart account in one currency, for entries effective on or before `asOf`. */
   async accountBalance(tx: Tx, code: string, currency: string, asOf: string): Promise<bigint> {
     const [row] = await tx

@@ -175,6 +175,14 @@ POST   /exports                              {type: loan_tape|arrears|rbz_return
 GET    /exports/{id}                         → status, download url
 ```
 
+Implemented (S11): `GET /reports/summary?from=&to=&currency=` (book as of the latest snapshot on or before `to`, flows
+summed over the period), `GET /reports/portfolio?as_of=&group_by=branch|product|officer|none&currency=`,
+`GET /reports/par?from=&to=&currency=` (daily points), `GET /reports/officers?from=&to=&currency=` (`report.read`);
+`POST /reports/snapshots {as_of?}` (`collection.run`); `POST /exports {type: loan_tape|arrears|par_reconciliation|
+rbz_return, currency, as_of?}` (synchronous, 201 with the export; default as of the latest daily run), `GET /exports`,
+`GET /exports/{id}/url` (short-lived link, audited) (`report.export`). Every report carries `par_definition`.
+Not yet: vintages, audit-log export.
+
 ### 2.10 Field sync
 ```
 POST   /sync/push   { device_id, batch_id, mutations: [ {mutation_id, type, entity, payload, client_ts} ] }
