@@ -66,6 +66,9 @@ export interface InstallmentDto {
 export interface LoanDto {
   id: string;
   loan_number: string;
+  /** Migrated loans: the lender's old number (borrowers may still quote it) and the import that brought it over. */
+  legacy_number: string | null;
+  import_id: string | null;
   state: LoanStateDto;
   application_id: string | null;
   borrower: { id: string; name: string };
@@ -102,6 +105,7 @@ export interface LoanDto {
 export interface LoanSummaryDto {
   id: string;
   loan_number: string;
+  legacy_number: string | null;
   state: LoanStateDto;
   borrower: { id: string; name: string };
   product_name: string;
@@ -115,5 +119,5 @@ export const LoanListQuery = z.object({
   state: z.enum(LOAN_STATES).optional(),
   borrower_id: z.uuid().optional(),
   application_id: z.uuid().optional(),
-  loan_number: z.string().trim().toUpperCase().max(30).optional(),
+  loan_number: z.string().trim().toUpperCase().max(40).optional(),
 });

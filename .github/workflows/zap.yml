@@ -1,0 +1,78 @@
+name: zap
+# OWASP ZAP baseline (passive) scan of the web app and the API behind its /v1 proxy, run against a production build
+# on a seeded database. Rules and accepted findings: .zap/rules.tsv (docs/security/review-2026-10.md).
+on:
+  pull_request:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zap-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: lendgrid_owner
+          POSTGRES_PASSWORD: owner
+          POSTGRES_DB: lendgrid
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U lendgrid_owner" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    env:
+      MIGRATION_DATABASE_URL: postgres://lendgrid_owner:owner@localhost:5432/lendgrid
+      SEED_PASSWORD: ci-only-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@lendgrid/api... --filter=@lendgrid/web...
+      - run: psql "$MIGRATION_DATABASE_URL" -c "CREATE ROLE lendgrid_app LOGIN NOBYPASSRLS PASSWORD 'app'"
+      - run: node packages/db/dist/cli/migrate.js && node packages/db/dist/cli/seed.js
+      - name: Start the API and the web app (production mode)
+        env:
+          NODE_ENV: production
+          DATABASE_URL: postgres://lendgrid_app:app@localhost:5432/lendgrid
+          REDIS_URL: redis://localhost:6379
+          # Production config demands https origins; the browser-facing origin is irrelevant here (the scan goes through
+          # the web app's same-origin /v1 proxy, server to server).
+          WEB_ORIGIN: https://zap.lendgrid.invalid
+          PUBLIC_API_URL: https://zap.lendgrid.invalid
+          JWT_SECRET: ci-jwt-secret-ci-jwt-secret-ci-jwt-secret
+          DATA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          FILE_STORAGE: s3
+          S3_BUCKET: ci-files
+          S3_ENDPOINT: http://localhost:9000
+          CLAMAV_HOST: localhost
+          API_ORIGIN: http://localhost:4000
+        run: |
+          node apps/api/dist/main.js > api.log 2>&1 &
+          (cd apps/web && npx next start -p 3000 > ../../web.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf localhost:4000/v1/health/ready >/dev/null && curl -sf localhost:3000/login >/dev/null && break; sleep 1; done
+          curl -sfI localhost:3000/login
+      - name: ZAP baseline
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: http://localhost:3000
+          rules_file_name: .zap/rules.tsv
+          # -a: alpha passive rules too. -I: WARN findings are reported, only FAIL rules fail the job.
+          cmd_options: '-a -I'
+          allow_issue_writing: false
+          fail_action: true
+      - if: failure()
+        run: tail -n 100 api.log web.log

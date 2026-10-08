@@ -203,9 +203,11 @@ describe('reporting (harare)', () => {
     it('loan tape, arrears list and the draft RBZ extract; access is controlled and every export is audited', async () => {
     const tape = await request(http).post('/v1/exports').set(as('manager')).send({ type: 'loan_tape' }).expect(201);
     const rows = await download(tape.body.id);
-    expect(rows[0]!.slice(0, 4)).toEqual(['loan_number', 'borrower', 'branch', 'product_code']);
+    expect(rows[0]!.slice(0, 5)).toEqual(['loan_number', 'legacy_loan_number', 'borrower', 'branch', 'product_code']);
     expect(rows.slice(1).filter((r) => r[0]).length).toBe(tape.body.row_count);
-    expect(rows.find((r) => r[0] === loans[4]!.number)?.[7]).toBe('CLOSED');
+    expect(rows.find((r) => r[0] === loans[4]!.number)?.[8]).toBe('CLOSED');
+    // The seed's migrated loan carries its old number.
+    expect(rows.find((r) => r[0] === 'HRE-2026-SEED01')?.[1]).toBe('OLD/HRE/0001');
 
     const arrears = await request(http).post('/v1/exports').set(as('manager')).send({ type: 'arrears' }).expect(201);
     const late = (await download(arrears.body.id)).slice(1).filter((r) => r[0]);

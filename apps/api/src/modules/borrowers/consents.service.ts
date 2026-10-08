@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq } from 'drizzle-orm';
-import { consents, newId, withTenant, type ConsentPurpose, type Db, type Tx } from '@lendgrid/db';
+import { consents, newId, withTenant, type ConsentChannel, type ConsentPurpose, type Db, type Tx } from '@lendgrid/db';
 import type { ConsentCaptureRequest, ConsentDto } from '@lendgrid/schemas';
 import { AppError } from '../../common/app-error.js';
 import { DB } from '../../common/database.js';
@@ -45,7 +45,8 @@ export class ConsentsService {
     return latest && latest.granted && latest.revokedAt === null ? { id: latest.id, textVersion: latest.textVersion } : null;
   }
 
-  async capture(tx: Tx, p: Principal, borrowerId: string, body: ConsentCaptureRequest, meta: RequestMeta, clientId?: string): Promise<string> {
+  /** `body.channel` may also be `legacy_import` (loan-book import only; the API request schema does not accept it). */
+  async capture(tx: Tx, p: Principal, borrowerId: string, body: Omit<ConsentCaptureRequest, 'channel'> & { channel: ConsentChannel }, meta: RequestMeta, clientId?: string): Promise<string> {
     if (clientId) {
       const [existing] = await tx.select({ borrowerId: consents.borrowerId }).from(consents).where(eq(consents.id, clientId));
       if (existing?.borrowerId === borrowerId) return clientId;

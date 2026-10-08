@@ -14,6 +14,7 @@ import { ConsentsService } from './consents.service.js';
 export { BorrowersService } from './borrowers.service.js';
 /** Other modules check consent through this before scoring, bureau pulls or statement analysis (CLAUDE.md rule 8). */
 export { ConsentsService } from './consents.service.js';
+export { maskNationalId } from './pii.js';
 
 const Reveal = z.enum(['pii']).optional();
 type Id = string;

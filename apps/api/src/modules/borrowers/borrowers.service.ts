@@ -101,6 +101,50 @@ export class BorrowersService implements OnModuleInit {
     return { borrower: await this.get(p, id, false, meta), possible_duplicates: possible };
   }
 
+  /**
+   * Loan-book import, in the caller's transaction: the borrower with this national ID (blind index), or a new individual
+   * borrower (source `import`). An existing borrower is never changed. `phoneVerifiedOn`: the lender's old system had
+   * verified the number. `consent`: the lender holds the borrower's signed data-processing consent on paper; recorded
+   * with channel `legacy_import` for new borrowers only.
+   */
+  /** The borrower with this (normalised) national ID, by blind index; never decrypts. */
+  async byNationalIdIn(tx: Tx, p: Principal, nationalId: string): Promise<{ id: string; displayName: string } | null> {
+    const [row] = await tx.select({ id: borrowers.id, displayName: borrowers.displayName }).from(borrowers)
+      .where(and(eq(borrowers.nationalIdBidx, this.crypto.blindIndex(p.tenantId, 'national_id', nationalId)), ne(borrowers.status, 'erased')));
+    return row ?? null;
+  }
+
+  async importIndividualIn(tx: Tx, p: Principal, b: {
+    nationalId: string; firstName: string; lastName: string; dateOfBirth: string | null; gender: 'female' | 'male' | 'other' | 'undisclosed';
+    phone: string | null; phoneVerifiedOn: string | null; language: 'en' | 'sn' | 'nd'; branchId: string | null; officerId: string; consent: boolean;
+  }, meta: RequestMeta): Promise<{ id: string; created: boolean; displayName: string; nationalIdMasked: string }> {
+    const idBidx = this.crypto.blindIndex(p.tenantId, 'national_id', b.nationalId);
+    const masked = maskNationalId(b.nationalId)!;
+    const [existing] = await tx.select({ id: borrowers.id, name: borrowers.displayName }).from(borrowers)
+      .where(and(eq(borrowers.nationalIdBidx, idBidx), ne(borrowers.status, 'erased')));
+    if (existing) return { id: existing.id, created: false, displayName: existing.name, nationalIdMasked: masked };
+
+    const id = newId();
+    const phoneBidx = b.phone ? this.crypto.blindIndex(p.tenantId, 'phone', b.phone) : null;
+    const key = nameKey(b.firstName, b.lastName);
+    const displayName = `${b.firstName} ${b.lastName}`;
+    const matches = await this.findDuplicates(tx, { idBidx: null, phoneBidx, nameKey: key, dob: b.dateOfBirth });
+    await tx.insert(borrowers).values({
+      id, tenantId: p.tenantId, branchId: b.branchId, type: 'individual', displayName, firstName: b.firstName, lastName: b.lastName, dateOfBirth: b.dateOfBirth,
+      gender: b.gender, nationalIdEnc: this.crypto.encrypt(new TextEncoder().encode(b.nationalId), idAad(p.tenantId, id)), nationalIdBidx: idBidx, nameKey: key,
+      phoneE164: b.phone, phoneBidx, phoneVerifiedAt: b.phone && b.phoneVerifiedOn ? new Date(`${b.phoneVerifiedOn}T12:00:00+02:00`) : null,
+      preferredLanguage: b.language, source: 'import', riskFlags: matches.length ? ['possible_duplicate'] : [], assignedOfficerId: b.officerId, createdBy: p.userId,
+    });
+    await this.audit.record(tx, {
+      tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'borrower.create', entityType: 'borrower', entityId: id,
+      after: { type: 'individual', source: 'import', has_national_id: true, has_phone: !!b.phone, phone_verified_by_legacy: !!(b.phone && b.phoneVerifiedOn), possible_duplicates: matches.length }, meta,
+    });
+    if (b.consent) {
+      await this.consents.capture(tx, p, id, { purpose: 'data_processing', granted: true, text_version: 'legacy-paper', language: b.language, channel: 'legacy_import', evidence_file_id: null }, meta);
+    }
+    return { id, created: true, displayName, nationalIdMasked: masked };
+  }
+
   /** Non-PII facts other modules need about a borrower (applications). Throws 404 if missing or erased. */
   async snapshot(p: Principal, id: string): Promise<{
     id: string; displayName: string; district: string | null; kycStatus: Row['kycStatus']; branchId: string | null; status: Row['status'];

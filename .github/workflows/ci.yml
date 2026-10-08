@@ -105,6 +105,13 @@ jobs:
           # Logs are JSON and carry no emails.
           head -n 5 api.log | jq -e . > /dev/null
           ! grep -q '@harare.demo' api.log
+      - name: Backup and restore test (docs/runbooks/backup-restore.md)
+        run: |
+          # The same dump the backup service takes, restored into a throwaway container and checked.
+          docker run --rm --network host -v /tmp:/out postgres:16 \
+            pg_dump "$MIGRATION_DATABASE_URL" --format=custom --file=/out/lendgrid-ci.dump
+          EXPECT_MIGRATION="$(ls packages/db/migrations/*.sql | sort | tail -1 | xargs basename)" \
+            bash infra/scripts/restore-test.sh /tmp/lendgrid-ci.dump
       - if: failure()
         run: cat api.log
 
@@ -122,6 +129,14 @@ jobs:
           node-version: 22
           # No cache: this job never installs, so there is no pnpm store to save.
       - run: pnpm audit --prod --audit-level high
+      - uses: astral-sh/setup-uv@v6
+        with:
+          working-directory: services/scoring
+      - name: Python dependency audit (statement service)
+        working-directory: services/scoring
+        run: |
+          uv export --frozen --no-dev --no-emit-project --format requirements-txt > /tmp/scoring-requirements.txt
+          uvx pip-audit==2.9.0 --strict --disable-pip -r /tmp/scoring-requirements.txt
 
   images:
     runs-on: ubuntu-latest

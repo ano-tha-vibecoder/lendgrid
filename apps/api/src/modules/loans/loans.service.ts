@@ -1,6 +1,6 @@
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { disbursements, installments, loans, newId, withTenant, type Db, type DisbursementChannel, type StoredAllocation, type Tx } from '@lendgrid/db';
 import { ageArrears, allocatePayment, DEFAULT_ALLOCATION_ORDER, penaltyDue, type ArrearsBucket, type Component, type PenaltyRuleMinor } from '@lendgrid/loan-engine';
 import { money, parse, toDecimalString, type Money } from '@lendgrid/money';
@@ -41,6 +41,8 @@ export interface RepaymentTarget {
 export interface PortfolioRow {
   loanId: string;
   loanNumber: string;
+  /** Migrated loans: the old system's number. */
+  legacyNumber: string | null;
   borrowerId: string;
   branchId: string | null;
   productCode: string;
@@ -99,8 +101,29 @@ export interface AppliedRepayment {
   closed: boolean;
 }
 
+/**
+ * A loan from the lender's previous system as it stands at the cutover: its schedule rebuilt by loan-engine from the
+ * product (ProductsService.simulate) with the repaid-to-date amount allocated over it. Pure figures; nothing stored.
+ */
+export interface MigrationPlan {
+  currency: 'USD' | 'ZWG';
+  principalMinor: bigint;
+  cutoverOn: string;
+  maturityOn: string;
+  aprBps: number;
+  installments: { seq: number; dueOn: string; due: Record<Component, bigint>; paid: Record<Component, bigint> }[];
+  principalOutstandingMinor: bigint;
+  /** Interest and fees due on or before the cutover and still unpaid. */
+  interestFeesDueMinor: bigint;
+  /** Everything left to pay on the schedule. */
+  totalOutstandingMinor: bigint;
+  daysPastDue: number;
+  nextDueOn: string | null;
+}
+
 /** Loan numbers as staff and borrowers write them: LN-2026-000123, or a migrated HRE-2026-SEED01. */
 const LOAN_NUMBER = /\b[A-Z]{2,4}-\d{4}-[A-Z0-9]{6}\b/gi;
+const LEGACY_WORD = /^[A-Z0-9][A-Z0-9/._-]{2,39}$/;
 const COMPONENTS: Component[] = ['penalty', 'fee', 'interest', 'principal'];
 const due = (i: Installment): Record<Component, bigint> => ({ penalty: i.penaltyDueMinor, fee: i.feeDueMinor, interest: i.interestDueMinor, principal: i.principalDueMinor });
 const paidOf = (i: Installment): Record<Component, bigint> => ({ penalty: i.penaltyPaidMinor, fee: i.feePaidMinor, interest: i.interestPaidMinor, principal: i.principalPaidMinor });
@@ -446,8 +469,10 @@ export class LoansService {
   /** The one loan whose number appears in a payer's reference, or null (none, several, or unknown). */
   async findByReference(tx: Tx, text: string | null | undefined): Promise<RepaymentTarget | null> {
     const numbers = [...new Set((text ?? '').match(LOAN_NUMBER)?.map((n) => n.toUpperCase()) ?? [])];
-    if (!numbers.length) return null;
-    const rows = await tx.select().from(loans).where(inArray(loans.loanNumber, numbers));
+    // Borrowers of migrated loans may still quote their old number: whole words with a digit, matched exactly.
+    const legacy = numbers.length ? [] : [...new Set((text ?? '').toUpperCase().split(/[\s,;:()]+/).filter((w) => LEGACY_WORD.test(w) && /\d/.test(w)))].slice(0, 20);
+    if (!numbers.length && !legacy.length) return null;
+    const rows = await tx.select().from(loans).where(numbers.length ? inArray(loans.loanNumber, numbers) : inArray(loans.legacyNumber, legacy));
     if (rows.length !== 1) return null;
     const l = rows[0]!;
     return { id: l.id, loanNumber: l.loanNumber, borrowerId: l.borrowerId, currency: l.currency, state: l.state };
@@ -525,6 +550,101 @@ export class LoansService {
   }
 
   // ---------------------------------------------------------------------------------------------------------------
+  // Loan-book migration (the migration module calls these inside its import transaction)
+
+  /**
+   * Rebuilds a migrated loan as at the close of `cutoverOn`: the simulated schedule (from the disbursement date) with
+   * `repaid` allocated by loan-engine in the product's order, oldest due first, then prepaying later instalments.
+   * Throws LOAN_REPAID when nothing would be left to pay: only live loans are migrated.
+   */
+  planMigration(product: ProductDto, sim: SimulationDto, repaid: Money, cutoverOn: string): MigrationPlan {
+    const cur = sim.currency;
+    const installmentsPlan = sim.installments.map((i) => ({
+      seq: i.seq, dueOn: i.due_on, due: { penalty: 0n, fee: parse(i.fee, cur).amountMinor, interest: parse(i.interest, cur).amountMinor, principal: parse(i.principal, cur).amountMinor },
+      paid: { penalty: 0n, fee: 0n, interest: 0n, principal: 0n } as Record<Component, bigint>,
+    }));
+    if (repaid.amountMinor > 0n) {
+      const order = Array.isArray(product.allocation_order) && product.allocation_order.length === 4 ? product.allocation_order : DEFAULT_ALLOCATION_ORDER;
+      const a = allocatePayment({ currency: cur, installments: installmentsPlan.map((i) => ({ seq: i.seq, dueOn: i.dueOn, outstanding: { ...i.due } })) }, repaid, { order, asOf: cutoverOn, excess: 'prepay_future' });
+      if (a.overpayment.amountMinor > 0n) throw new AppError(422, 'LOAN_REPAID', `Repaid to date is ${toDecimalString(a.overpayment)} more than the whole schedule`, 'Closed loans are not migrated; check the amount.');
+      for (const l of a.lines) installmentsPlan.find((i) => i.seq === l.seq)!.paid[l.component] += l.amount.amountMinor;
+    }
+    const left = (i: (typeof installmentsPlan)[number]) => COMPONENTS.reduce((s, c) => s + i.due[c] - i.paid[c], 0n);
+    const total = installmentsPlan.reduce((s, i) => s + left(i), 0n);
+    if (total === 0n) throw new AppError(422, 'LOAN_REPAID', 'Repaid in full by the cutover', 'Closed loans are not migrated.');
+    const aged = ageArrears(installmentsPlan.map((i) => ({ seq: i.seq, dueOn: i.dueOn, outstandingMinor: left(i) })), cutoverOn);
+    return {
+      currency: cur, principalMinor: parse(sim.principal, cur).amountMinor, cutoverOn, maturityOn: sim.maturity_on, aprBps: sim.apr_bps, installments: installmentsPlan,
+      principalOutstandingMinor: installmentsPlan.reduce((s, i) => s + i.due.principal - i.paid.principal, 0n),
+      interestFeesDueMinor: installmentsPlan.filter((i) => i.dueOn <= cutoverOn).reduce((s, i) => s + i.due.interest - i.paid.interest + i.due.fee - i.paid.fee, 0n),
+      totalOutstandingMinor: total, daysPastDue: aged.daysPastDue, nextDueOn: installmentsPlan.find((i) => i.dueOn > cutoverOn && left(i) > 0n)?.dueOn ?? null,
+    };
+  }
+
+  /**
+   * Creates a migrated loan from its plan, in the caller's transaction: the loan (ACTIVE, no application), its schedule
+   * with the repaid amounts, instalments due by the cutover marked recognised (their income was booked in the old
+   * system), ONE OPENING_BALANCE entry keyed `migration:<legacy number>` (Dr receivables still owed / Cr
+   * MIGRATION_OPENING), and its arrears as at the cutover. `loanNumber` null: the next LN number.
+   */
+  async createMigrated(tx: Tx, m: {
+    tenantId: string; userId: string; importId: string; legacyNumber: string; loanNumber: string | null; borrowerId: string; branchId: string | null;
+    officerId: string; product: ProductDto; term: number; disbursedOn: string; plan: MigrationPlan;
+  }): Promise<{ id: string; loanNumber: string }> {
+    const { plan } = m;
+    const cur = plan.currency;
+    const id = newId();
+    let loanNumber = m.loanNumber;
+    if (!loanNumber) {
+      const [{ seq }] = (await tx.select({ seq: sql<string>`nextval('loan_number_seq')::text` }).from(sql`(select 1) as one`)) as [{ seq: string }];
+      loanNumber = `LN-${plan.cutoverOn.slice(0, 4)}-${seq.padStart(6, '0')}`;
+    }
+    const acceptedAt = new Date(`${m.disbursedOn}T12:00:00+02:00`);
+    await tx.insert(loans).values({
+      id, tenantId: m.tenantId, branchId: m.branchId, loanNumber, legacyNumber: m.legacyNumber, importId: m.importId, borrowerId: m.borrowerId,
+      productId: m.product.id, officerId: m.officerId, currency: cur, principalMinor: plan.principalMinor, term: m.term, termUnit: m.product.term_unit,
+      termsSnapshot: m.product as unknown as Record<string, unknown>,
+      offer: { migrated: true, legacy_number: m.legacyNumber, cutover_on: plan.cutoverOn },
+      aprBps: plan.aprBps, state: 'ACTIVE', offeredBy: m.userId, offeredAt: acceptedAt, offerExpiresAt: acceptedAt, acceptedAt, disbursedOn: m.disbursedOn, maturityOn: plan.maturityOn,
+    });
+    await tx.insert(installments).values(plan.installments.map((i) => {
+      const full = COMPONENTS.every((c) => i.paid[c] === i.due[c]);
+      const any = COMPONENTS.some((c) => i.paid[c] > 0n);
+      return {
+        id: newId(), tenantId: m.tenantId, loanId: id, seq: i.seq, dueOn: i.dueOn,
+        principalDueMinor: i.due.principal, interestDueMinor: i.due.interest, feeDueMinor: i.due.fee,
+        principalPaidMinor: i.paid.principal, interestPaidMinor: i.paid.interest, feePaidMinor: i.paid.fee,
+        status: full ? 'paid' as const : i.dueOn < plan.cutoverOn ? 'overdue' as const : any ? 'partially_paid' as const : 'pending' as const,
+        paidOn: full ? plan.cutoverOn : null,
+        recognisedOn: i.dueOn <= plan.cutoverOn ? plan.cutoverOn : null,
+      };
+    }));
+
+    // Receivables as the daily job and payments would have left them: all principal lent less repaid; interest and fees
+    // recognised (due by the cutover) less everything paid against them (a prepaid later instalment nets off).
+    const sum = (f: (i: MigrationPlan['installments'][number]) => bigint) => plan.installments.reduce((s, i) => s + f(i), 0n);
+    const recognised = (i: MigrationPlan['installments'][number]) => i.dueOn <= plan.cutoverOn;
+    const balances: [string, bigint][] = [
+      ['LOAN_PRINCIPAL_RECEIVABLE', plan.principalMinor - sum((i) => i.paid.principal)],
+      ['INTEREST_RECEIVABLE', sum((i) => (recognised(i) ? i.due.interest : 0n) - i.paid.interest)],
+      ['FEE_RECEIVABLE', sum((i) => (recognised(i) ? i.due.fee : 0n) - i.paid.fee)],
+    ];
+    const net = balances.reduce((s, [, v]) => s + v, 0n);
+    const lines = [
+      ...balances.filter(([, v]) => v !== 0n).map(([account, v]) => (v > 0n ? { account, debit: money(v, cur) } : { account, credit: money(-v, cur) })),
+      ...(net !== 0n ? [net > 0n ? { account: 'MIGRATION_OPENING', credit: money(net, cur) } : { account: 'MIGRATION_OPENING', debit: money(-net, cur) }] : []),
+    ];
+    if (lines.length) {
+      await this.ledger.post(tx, {
+        tenantId: m.tenantId, entryType: 'OPENING_BALANCE', effectiveOn: plan.cutoverOn, loanId: id, source: { type: 'loan_import', id: m.importId },
+        memo: `${loanNumber} migrated (was ${m.legacyNumber})`, postedBy: m.userId, idempotencyKey: `migration:${m.legacyNumber}`, lines,
+      });
+    }
+    await this.reage(tx, id, plan.cutoverOn);
+    return { id, loanNumber };
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
   // Daily job (called by the collections module, one transaction per loan and business date)
 
   /** Live loans in id order after `afterId` (keyset pages for the daily job). */
@@ -551,6 +671,10 @@ export class LoansService {
   async runDaily(tx: Tx, loanId: string, asOf: string): Promise<DailyLoanResult | null> {
     const loan = await this.load(tx, loanId, true);
     if (loan.state !== 'ACTIVE' && loan.state !== 'IN_ARREARS') return null;
+    // A migrated loan's days up to its cutover belong to the old system (income, penalties, aging): a catch-up that
+    // reaches back past the cutover leaves them alone.
+    const cutover = (loan.offer as { cutover_on?: string }).cutover_on;
+    if (loan.importId && cutover && asOf <= cutover) return null;
     const cur = loan.currency;
     const schedule = await tx.select().from(installments).where(eq(installments.loanId, loanId)).orderBy(installments.seq).for('update');
     await this.ledger.ensureChart(tx, loan.tenantId, cur);
@@ -670,7 +794,7 @@ export class LoansService {
       }
       const snap = l.termsSnapshot as Partial<ProductDto>;
       return {
-        loanId: l.id, loanNumber: l.loanNumber, borrowerId: l.borrowerId, branchId: l.branchId, productCode: snap.code ?? 'MIGRATED', productName: snap.name ?? 'Migrated loan',
+        loanId: l.id, loanNumber: l.loanNumber, legacyNumber: l.legacyNumber, borrowerId: l.borrowerId, branchId: l.branchId, productCode: snap.code ?? 'MIGRATED', productName: snap.name ?? 'Migrated loan',
         segment: snap.segment ?? 'other', officerId: l.officerId, currency: l.currency, state: l.state, live: l.state === 'ACTIVE' || l.state === 'IN_ARREARS',
         daysPastDue: l.daysPastDue, bucket: l.arrearsBucket, principalMinor: l.principalMinor, principalOutstandingMinor: principal.get(l.id) ?? 0n,
         arrearsMinor: arrears, outstanding: owed, paidToDateMinor: paid, dueOnDateMinor: dueOnDate, nextDue: next, disbursedOn: l.disbursedOn, maturityOn: l.maturityOn,
@@ -693,6 +817,13 @@ export class LoansService {
     if (!ids.length) return new Map();
     const rows = await tx.select().from(loans).where(inArray(loans.id, [...new Set(ids)]));
     return new Map(rows.map((r) => [r.id, { loanNumber: r.loanNumber, currency: r.currency, state: r.state, daysPastDue: r.daysPastDue, bucket: r.arrearsBucket, officerId: r.officerId, agedOn: r.agedOn }]));
+  }
+
+  /** Which of these legacy numbers already belong to a migrated loan (re-running an import skips them). */
+  async legacyNumbersTaken(tx: Tx, numbers: readonly string[]): Promise<Map<string, { id: string; loanNumber: string }>> {
+    if (!numbers.length) return new Map();
+    const rows = await tx.select({ id: loans.id, n: loans.loanNumber, legacy: loans.legacyNumber }).from(loans).where(inArray(loans.legacyNumber, [...new Set(numbers)]));
+    return new Map(rows.map((r) => [r.legacy!, { id: r.id, loanNumber: r.n }]));
   }
 
   /** Loan numbers for ids (read models in other modules). */
@@ -756,14 +887,14 @@ export class LoansService {
           q.state ? eq(loans.state, q.state) : undefined,
           q.borrower_id ? eq(loans.borrowerId, q.borrower_id) : undefined,
           q.application_id ? eq(loans.applicationId, q.application_id) : undefined,
-          q.loan_number ? eq(loans.loanNumber, q.loan_number) : undefined,
+          q.loan_number ? or(eq(loans.loanNumber, q.loan_number), eq(loans.legacyNumber, q.loan_number)) : undefined,
         ))
         .orderBy(desc(loans.createdAt))
         .limit(200),
     );
     const names = await this.borrowers.names(p, rows.map((r) => r.borrowerId));
     return rows.map((r) => ({
-      id: r.id, loan_number: r.loanNumber, state: r.state, borrower: { id: r.borrowerId, name: names.get(r.borrowerId) ?? '' },
+      id: r.id, loan_number: r.loanNumber, legacy_number: r.legacyNumber, state: r.state, borrower: { id: r.borrowerId, name: names.get(r.borrowerId) ?? '' },
       product_name: (r.termsSnapshot as { name?: string }).name ?? '', currency: r.currency as 'USD' | 'ZWG', principal: fmt(r.principalMinor, r.currency),
       disbursed_on: r.disbursedOn, maturity_on: r.maturityOn,
     }));
@@ -789,7 +920,7 @@ export class LoansService {
     const paid = (i: typeof schedule[number]) => i.principalPaidMinor + i.interestPaidMinor + i.feePaidMinor + i.penaltyPaidMinor;
     const disbursementsDto = await this.disbursementDtos(p, ds);
     return {
-      id: loan.id, loan_number: loan.loanNumber, state: loan.state, application_id: loan.applicationId,
+      id: loan.id, loan_number: loan.loanNumber, legacy_number: loan.legacyNumber, import_id: loan.importId, state: loan.state, application_id: loan.applicationId,
       borrower: { id: loan.borrowerId, name: names.get(loan.borrowerId) ?? '' },
       product: { id: loan.productId, name: snapshot.name ?? '', version: snapshot.version ?? 0 },
       officer: { id: loan.officerId, name: officer }, currency: cur as 'USD' | 'ZWG', principal: fmt(loan.principalMinor, cur), term: loan.term,

@@ -29,6 +29,8 @@ export const CHART_OF_ACCOUNTS: readonly AccountTemplate[] = [
   { code: 'LOAN_OVERPAYMENT', type: 'liability', name: 'Overpayments held for borrowers' },
   { code: 'INSURANCE_PAYABLE', type: 'liability', name: 'Credit insurance payable' },
   { code: 'OWNER_EQUITY', type: 'equity', name: 'Lending capital' },
+  // Contra to the receivables brought over from the lender's previous system at cutover (loan-book import).
+  { code: 'MIGRATION_OPENING', type: 'equity', name: 'Opening balances migrated' },
   ...LEDGER_CHANNELS.flatMap((ch): AccountTemplate[] => [
     { code: `DISBURSEMENT_CLEARING:${ch}`, type: 'asset', name: `Disbursement clearing (${ch.toLowerCase()})` },
     { code: `COLLECTION_CLEARING:${ch}`, type: 'asset', name: `Collection clearing (${ch.toLowerCase()})` },

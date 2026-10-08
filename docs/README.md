@@ -14,7 +14,9 @@
 | 06 | [SCORING](06-SCORING.md) | Decision pipeline, expert → statistical → ML scorecards, statement analyser, fairness |
 | 07 | [API SPEC](07-API-SPEC.md) | REST contract, sync protocol, webhooks |
 | 08 | [COMPLIANCE & SECURITY](08-COMPLIANCE-SECURITY-CHECKLIST.md) | POTRAZ/SI 155, RBZ, AML, OWASP checklist |
-| — | [Runbooks](runbooks/) | [Deploy](runbooks/deploy.md), [backup and restore](runbooks/backup-restore.md), [incident response](runbooks/incident-response.md) |
+| — | [Runbooks](runbooks/) | [Deploy](runbooks/deploy.md), [backup and restore](runbooks/backup-restore.md), [incident response](runbooks/incident-response.md), [go-live](runbooks/go-live.md), payouts, repayments, collections, reporting |
+| — | [Training](training/) | One guide per role, with practice tasks |
+| — | [Security review](security/review-2026-10.md) | Pre-pilot review, findings and automated checks |
 | — | [CLAUDE.md](CLAUDE.md) | Instructions for an AI coding agent working in the repo |
 
 ## The five decisions that matter most

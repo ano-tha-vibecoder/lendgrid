@@ -34,14 +34,14 @@ I am not a lawyer. Treat this as a working checklist to take to a Zimbabwean leg
 ## D. Security (target: OWASP ASVS Level 2)
 - [x] TLS everywhere; HSTS; secure cookies; CSP on web (Caddy TLS + HSTS, nonce CSP in `apps/web/src/middleware.ts`)
 - [ ] argon2id; TOTP 2FA for privileged roles; lockout and rate limits; session revocation
-- [ ] RBAC + approval limits + maker-checker enforced server-side
-- [ ] Postgres RLS on all tenant tables + CI isolation test
+- [x] RBAC + approval limits + maker-checker enforced server-side
+- [x] Postgres RLS on all tenant tables + CI isolation test
 - [ ] Field-level encryption (ID, account numbers, statement text); blind indexes for search
-- [ ] Secrets in a manager; no secrets in repo (gitleaks in CI)
-- [ ] Dependency and SAST scanning (Renovate, npm audit, pip-audit, Semgrep)
+- [x] Secrets in a manager; no secrets in repo (gitleaks in CI)
+- [ ] Dependency and SAST scanning (Renovate, npm audit, pip-audit, Semgrep): pnpm audit, pip-audit and a ZAP baseline run in CI; Semgrep still open (docs/security/review-2026-10.md)
 - [ ] File upload hardening: size/MIME limits, AV scan, private bucket, short signed URLs
-- [ ] Webhook signature verification + replay protection
-- [ ] Audit log append-only; PII access logged
+- [x] Webhook signature verification + replay protection
+- [x] Audit log append-only; PII access logged
 - [ ] Backups with PITR; restore tested monthly; RPO ≤ 15 min, RTO ≤ 4 h (M1 target)
 - [ ] Field app: encrypted local DB, app lock, remote wipe, jailbreak/root detection (M2)
 - [ ] External pentest before tenant #2; annually after

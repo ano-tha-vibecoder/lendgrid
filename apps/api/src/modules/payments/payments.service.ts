@@ -8,6 +8,7 @@ import type {
   PaymentCaptureRequest, PaymentDto, PaymentImportRequest, PaymentImportResultDto, PaymentImportRowDto, PaymentStatusDto, ReconciliationDto,
 } from '@lendgrid/schemas';
 import { AppError } from '../../common/app-error.js';
+import { csvKey, parseCsvRecords } from '../../common/csv.js';
 import { todayInHarare } from '../../common/business-date.js';
 import { DB } from '../../common/database.js';
 import { SMS_SENDER, type SmsSender } from '../../common/sms.js';
@@ -539,33 +540,12 @@ const HEADERS: Record<string, keyof Omit<CsvRow, 'line' | 'error'>> = {
   transaction_id: 'transactionId', txn_id: 'transactionId', transaction_ref: 'transactionId', bank_reference: 'transactionId',
 };
 
-/** RFC 4180-ish: commas, double-quoted fields with "" escapes, CRLF or LF. The first row names the columns. */
+/** A bank or cash-book export. The first row names the columns. */
 export function parseCsv(text: string): CsvRow[] {
-  const records: string[][] = [];
-  let field = '';
-  let record: string[] = [];
-  let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    if (quoted) {
-      if (ch === '"' && text[i + 1] === '"') { field += '"'; i++; }
-      else if (ch === '"') quoted = false;
-      else field += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === ',') { record.push(field); field = ''; }
-    else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && text[i + 1] === '\n') i++;
-      record.push(field); field = '';
-      if (record.some((f) => f.trim())) records.push(record);
-      record = [];
-    } else field += ch;
-  }
-  record.push(field);
-  if (record.some((f) => f.trim())) records.push(record);
-
+  const records = parseCsvRecords(text).map((r) => r.fields);
   const [header, ...body] = records;
   if (!header) throw new AppError(422, 'VALIDATION_FAILED', 'The file is empty');
-  const cols = header.map((h) => HEADERS[h.trim().toLowerCase().replace(/[\s-]+/g, '_')]);
+  const cols = header.map((h) => HEADERS[csvKey(h)]);
   for (const need of ['date', 'amount', 'transactionId'] as const) {
     if (!cols.includes(need)) throw new AppError(422, 'VALIDATION_FAILED', `The file needs a ${need === 'transactionId' ? 'transaction_id' : need} column`, 'Expected columns: date, amount, reference, transaction_id.');
   }

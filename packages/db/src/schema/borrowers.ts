@@ -10,6 +10,9 @@ const ts = (name: string) => timestamp(name, { withTimezone: true });
 export const BORROWER_TYPES = ['individual', 'business', 'group'] as const;
 export const CONSENT_PURPOSES = ['data_processing', 'credit_bureau_check', 'statement_analysis', 'marketing', 'credit_bureau_reporting'] as const;
 export type ConsentPurpose = (typeof CONSENT_PURPOSES)[number];
+/** `legacy_import`: consent the lender held on paper, carried over by the loan-book import (never from a client). */
+export const CONSENT_CHANNELS = ['field_app', 'branch', 'ussd', 'whatsapp', 'web', 'legacy_import'] as const;
+export type ConsentChannel = (typeof CONSENT_CHANNELS)[number];
 export const FILE_KINDS = [
   'id_front', 'id_back', 'selfie', 'proof_of_residence', 'stall_photo', 'farm_photo', 'statement', 'contract', 'signature', 'consent_recording', 'other', 'export',
 ] as const;
@@ -128,7 +131,7 @@ export const consents = pgTable('consents', {
   granted: boolean('granted').notNull(),
   textVersion: text('text_version').notNull(),
   language: text('language', { enum: ['en', 'sn', 'nd'] }).notNull(),
-  channel: text('channel', { enum: ['field_app', 'branch', 'ussd', 'whatsapp', 'web'] }).notNull(),
+  channel: text('channel', { enum: CONSENT_CHANNELS }).notNull(),
   evidenceFileId: uuid('evidence_file_id'),
   capturedBy: uuid('captured_by').notNull(),
   capturedAt: ts('captured_at').notNull().defaultNow(),

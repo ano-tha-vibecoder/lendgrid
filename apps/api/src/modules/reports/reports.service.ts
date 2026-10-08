@@ -251,9 +251,9 @@ export class ReportsService {
     const m = (v: bigint) => fmt(v, currency);
     const live = rows.filter((r) => r.live);
     if (type === 'loan_tape') {
-      const header = ['loan_number', 'borrower', 'branch', 'product_code', 'product', 'officer', 'currency', 'state', 'principal', 'disbursed_on', 'maturity_on', 'term', 'term_unit', 'apr_bps',
+      const header = ['loan_number', 'legacy_loan_number', 'borrower', 'branch', 'product_code', 'product', 'officer', 'currency', 'state', 'principal', 'disbursed_on', 'maturity_on', 'term', 'term_unit', 'apr_bps',
         'days_past_due', 'arrears_bucket', 'principal_outstanding', 'interest_outstanding', 'fees_outstanding', 'penalties_outstanding', 'arrears', 'paid_to_date', 'next_due_on', 'next_due_amount'];
-      const body = rows.map((r) => [r.loanNumber, names.get(r.borrowerId) ?? '', r.branchId ? branches.get(r.branchId)?.code ?? '' : '', r.productCode, r.productName, officers.get(r.officerId) ?? '',
+      const body = rows.map((r) => [r.loanNumber, r.legacyNumber ?? '', names.get(r.borrowerId) ?? '', r.branchId ? branches.get(r.branchId)?.code ?? '' : '', r.productCode, r.productName, officers.get(r.officerId) ?? '',
         r.currency, r.state, m(r.principalMinor), r.disbursedOn, r.maturityOn, r.term, r.termUnit, r.aprBps, r.daysPastDue, r.bucket, m(r.principalOutstandingMinor),
         m(r.outstanding.interest), m(r.outstanding.fee), m(r.outstanding.penalty), m(r.arrearsMinor), m(r.paidToDateMinor), r.nextDue?.dueOn ?? '', r.nextDue ? m(r.nextDue.amountMinor) : '']);
       const outstanding = rows.reduce((s, r) => s + r.principalOutstandingMinor, 0n);

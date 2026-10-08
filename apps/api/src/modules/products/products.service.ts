@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, max } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, max } from 'drizzle-orm';
 import { loanProducts, newId, withTenant, type Db, type StoredFeeRule, type StoredPenalty, type Tx } from '@lendgrid/db';
 import {
   addDays, AprError, computeAPR, generateSchedule, ScheduleInputError, scheduleCashflows, type FeeRule as EngineFeeRule, type ScheduleInput,
@@ -262,7 +262,12 @@ export class ProductsService {
 
   /** Schedule, total cost and APR for one loan under this product version. Pure: nothing is stored. */
   async simulate(p: Principal, id: string, body: SimulateRequest): Promise<SimulationDto> {
-    const row = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, id));
+    return withTenant(this.db, p.tenantId, (tx) => this.simulateIn(tx, id, body));
+  }
+
+  /** `simulate` inside the caller's transaction (loan-book import). */
+  async simulateIn(tx: Tx, id: string, body: SimulateRequest): Promise<SimulationDto> {
+    const row = await this.load(tx, id);
     const principal = parse(body.amount, row.currency);
     const errors: { path: string; message: string }[] = [];
     if (principal.amountMinor < row.minAmountMinor || principal.amountMinor > row.maxAmountMinor) {
@@ -299,6 +304,13 @@ export class ProductsService {
       if (err instanceof ScheduleInputError || err instanceof AprError) throw new AppError(422, 'VALIDATION_FAILED', 'Cannot build a schedule', err.message);
       throw err;
     }
+  }
+
+  /** The live version of each product code, inside the caller's transaction (loan-book import). */
+  async liveByCodeIn(tx: Tx, codes: readonly string[]): Promise<Map<string, ProductDto>> {
+    if (!codes.length) return new Map();
+    const rows = await tx.select().from(loanProducts).where(and(inArray(loanProducts.code, [...new Set(codes)]), eq(loanProducts.status, 'active')));
+    return new Map(rows.map((r) => [r.code, toDto(r)]));
   }
 
   private async load(tx: Tx, id: string, forUpdate = false): Promise<Row> {

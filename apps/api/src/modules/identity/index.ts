@@ -12,7 +12,7 @@ import { TokenService } from './token.service.js';
 
 export { AllowMfaPending, CurrentPrincipal, Public, ReqMeta, RequirePermission } from './decorators.js';
 export { hasPermission, type Principal } from './principal.js';
-export { userNames } from './user-names.js';
+export { activeUserIdsByEmail, userNames } from './user-names.js';
 export { DevicesService } from './devices.service.js';
 export { approvalLimit, type ApprovalAction } from './approval-limits.js';
 
