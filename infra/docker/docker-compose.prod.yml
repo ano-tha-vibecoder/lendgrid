@@ -34,6 +34,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:?}
       DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?}
       WEB_ORIGIN: https://${DOMAIN}
+      # Payment gateways post their result-URL notifications here (Caddy routes /v1/* to the API).
+      PUBLIC_API_URL: https://${DOMAIN}
       TRUST_PROXY: 1
       FILE_STORAGE: s3
       S3_BUCKET: lendgrid-files
