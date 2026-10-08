@@ -502,6 +502,14 @@ CREATE TABLE loan_balances (                -- cache, rebuilt nightly from journ
 
 ## 7. Payments
 
+S9 (migration 0010) implements `payment_channels` (gateways only: provider `paynow`, `mode` live|simulator, one active
+per currency), `payments` (plus `source`, `received_on`, `receipt_number`, `journal_entry_id`/`allocation_entry_id`,
+`unmatched_reason`, maker-checker reversal columns; status `allocated|unmatched|reversed`; a guard keeps what was
+received frozen), `payment_links` (`token_hash` instead of the token), and new `payment_checkouts` (one gateway
+transaction; its id is the merchant reference), `payment_imports` (CSV summaries) and `webhook_events` (verified
+notifications, unique per status). Cash and bank capture need no channel row. The loan guard now lets a loan closed
+as `repaid` reopen when a payment is reversed. Chart: `LOAN_OVERPAYMENT` (liability) added.
+
 ```sql
 CREATE TABLE payment_channels (             -- tenant's configured rails
   id uuid PRIMARY KEY,

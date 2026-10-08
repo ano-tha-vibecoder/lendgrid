@@ -16,7 +16,7 @@ import { ProductsModule } from '../products/index.js';
 import { TenancyModule } from '../tenancy/index.js';
 import { LoansService } from './loans.service.js';
 
-export { LoansService } from './loans.service.js';
+export { LoansService, type AppliedRepayment, type RepaymentTarget } from './loans.service.js';
 
 const uuid = () => new ParseUUIDPipe();
 const DisbursementQuery = z.object({ status: z.enum(['pending_approval', 'approved', 'sent', 'confirmed', 'failed', 'unknown', 'cancelled']).optional() });

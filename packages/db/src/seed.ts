@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { CHART_OF_ACCOUNTS } from './chart-of-accounts.js';
 import { newId } from './ids.js';
 import {
@@ -28,6 +28,11 @@ import {
   kycChecks,
   ledgerAccounts,
   loanProducts,
+  paymentChannels,
+  paymentCheckouts,
+  paymentImports,
+  paymentLinks,
+  payments,
   phoneVerifications,
   scoreRuns,
   syncMutations,
@@ -37,6 +42,7 @@ import {
   tenants,
   userRoles,
   users,
+  webhookEvents,
 } from './schema/index.js';
 import { withTenant, type Db } from './tenant.js';
 
@@ -46,18 +52,20 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   'Branch Manager': [
     'role.read', 'borrower.read', 'borrower.write', 'application.read', 'application.approve', 'loan.read', 'report.read',
     'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'borrower.view_pii', 'device.manage', 'application.verify',
-    'loan.offer', 'loan.disburse.create',
+    'loan.offer', 'loan.disburse.create', 'payment.write', 'payment.link',
   ],
   'Loan Officer': [
     'borrower.read', 'borrower.write', 'application.read', 'application.write', 'loan.read', 'application.score', 'application.decide',
-    'product.read', 'loan.offer',
+    'product.read', 'loan.offer', 'payment.link',
   ],
   'Credit Analyst': [
     'borrower.read', 'borrower.view_pii', 'application.read', 'application.approve', 'loan.read',
     'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'application.verify',
   ],
   Collections: ['borrower.read', 'loan.read', 'collection.write', 'product.read'],
-  Finance: ['loan.read', 'loan.disburse.create', 'loan.disburse.approve', 'payment.write', 'report.read', 'product.read', 'ledger.read'],
+  Finance: [
+    'loan.read', 'loan.disburse.create', 'loan.disburse.approve', 'payment.write', 'payment.link', 'payment.reverse.approve', 'report.read', 'product.read', 'ledger.read',
+  ],
   Auditor: ['borrower.read', 'application.read', 'loan.read', 'report.read', 'audit.read', 'product.read', 'ledger.read'],
 };
 
@@ -299,6 +307,69 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
         id: newId(), tenantId: t.id, loanId, channel: 'cash', amountMinor: 20_000n, currency: 'USD', status: 'confirmed', idempotencyKey: 'seed:disbursement',
         makerId: managerId, checkerId: adminId, approvedAt: new Date('2026-09-01T09:00:00Z'), providerRef: 'CASH-SEED-01', confirmedAt: new Date('2026-09-01T09:30:00Z'),
         confirmedBy: managerId, journalEntryId: disbursementEntryId,
+      });
+
+      // Repayments: a Paynow gateway in simulator mode, a cash payment that cleared instalment 1, a bank receipt
+      // nobody could match (in suspense), a CSV import, an expired pay link with a failed checkout and its webhook.
+      const channelId = newId();
+      await tx.insert(paymentChannels).values({
+        id: channelId, tenantId: t.id, provider: 'paynow', name: 'Paynow (sandbox)', currency: 'USD', mode: 'simulator',
+        config: { auth_email: `payments@${t.slug}.demo` }, createdBy: adminId,
+      });
+      const paymentId = newId();
+      const repaymentEntryId = newId();
+      await tx.insert(journalEntries).values({
+        id: repaymentEntryId, tenantId: t.id, entryType: 'REPAYMENT', effectiveOn: '2026-09-08', loanId, sourceType: 'payment', sourceId: paymentId,
+        memo: 'Seed: instalment 1 paid in cash', postedBy: managerId, idempotencyKey: 'seed:repayment', fingerprint: 'seed',
+      });
+      await tx.insert(journalLines).values([
+        { tenantId: t.id, entryId: repaymentEntryId, accountId: usd('COLLECTION_CLEARING:CASH'), loanId, currency: 'USD', debitMinor: 5_500n },
+        { tenantId: t.id, entryId: repaymentEntryId, accountId: usd('LOAN_PRINCIPAL_RECEIVABLE'), loanId, currency: 'USD', creditMinor: 5_000n },
+        { tenantId: t.id, entryId: repaymentEntryId, accountId: usd('INTEREST_INCOME'), loanId, currency: 'USD', creditMinor: 500n },
+      ]);
+      await tx.update(installments).set({ principalPaidMinor: 5_000n, interestPaidMinor: 500n, status: 'paid', paidOn: '2026-09-08' })
+        .where(and(eq(installments.loanId, loanId), eq(installments.seq, 1)));
+      await tx.insert(payments).values({
+        id: paymentId, tenantId: t.id, loanId, provider: 'cash', source: 'manual', amountMinor: 5_500n, currency: 'USD',
+        receivedAt: new Date('2026-09-08T10:00:00Z'), receivedOn: '2026-09-08', referenceText: 'Instalment 1', idempotencyKey: 'seed:repayment', status: 'allocated',
+        allocation: { lines: [{ seq: 1, component: 'interest', amount: '5.00' }, { seq: 1, component: 'principal', amount: '50.00' }], by_component: { penalty: '0.00', fee: '0.00', interest: '5.00', principal: '50.00' }, overpayment: '0.00' },
+        receiptNumber: `RCT-${t.branchCodes[0]}-SEED01`, journalEntryId: repaymentEntryId, capturedBy: managerId,
+      });
+
+      const importId = newId();
+      await tx.insert(paymentImports).values({
+        id: importId, tenantId: t.id, provider: 'bank', currency: 'USD', filename: 'seed-statement.csv', idempotencyKey: 'seed:import', rowsTotal: 1, rowsAllocated: 0,
+        rowsUnmatched: 1, rowsDuplicate: 0, rowsRejected: 0, amountMinor: 2_000n, createdBy: managerId,
+      });
+      const suspenseId = newId();
+      const suspenseEntryId = newId();
+      await tx.insert(journalEntries).values({
+        id: suspenseEntryId, tenantId: t.id, entryType: 'REPAYMENT', effectiveOn: '2026-09-15', sourceType: 'payment', sourceId: suspenseId,
+        memo: 'Seed: unmatched bank receipt', postedBy: managerId, idempotencyKey: 'seed:suspense', fingerprint: 'seed',
+      });
+      await tx.insert(journalLines).values([
+        { tenantId: t.id, entryId: suspenseEntryId, accountId: usd('COLLECTION_CLEARING:BANK'), currency: 'USD', debitMinor: 2_000n },
+        { tenantId: t.id, entryId: suspenseEntryId, accountId: usd('SUSPENSE'), currency: 'USD', creditMinor: 2_000n },
+      ]);
+      await tx.insert(payments).values({
+        id: suspenseId, tenantId: t.id, provider: 'bank', providerRef: `SEED-BANK-${t.slug}`, importId, source: 'import', amountMinor: 2_000n, currency: 'USD',
+        receivedAt: new Date('2026-09-15T08:00:00Z'), receivedOn: '2026-09-15', referenceText: 'T MOYO PAYMENT', status: 'unmatched',
+        unmatchedReason: 'No loan number in the reference', journalEntryId: suspenseEntryId, capturedBy: managerId,
+      });
+
+      const linkId = newId();
+      await tx.insert(paymentLinks).values({
+        id: linkId, tenantId: t.id, loanId, tokenHash: createHash('sha256').update(`seed-link:${t.id}`).digest(), expiresAt: new Date('2026-09-22T00:00:00Z'),
+        createdBy: officerId, sentToMasked: '****0001',
+      });
+      const checkoutId = newId();
+      await tx.insert(paymentCheckouts).values({
+        id: checkoutId, tenantId: t.id, loanId, linkId, channelId, method: 'ecocash', amountMinor: 5_500n, currency: 'USD', payerMasked: '****4444',
+        pollUrl: `sim://paynow/${checkoutId}`, status: 'failed', lastError: 'Insufficient balance',
+      });
+      await tx.insert(webhookEvents).values({
+        id: newId(), tenantId: t.id, channelId, provider: 'paynow', externalRef: checkoutId, providerStatus: 'Failed',
+        payload: { reference: checkoutId, status: 'Failed' }, processedAt: new Date('2026-09-16T08:00:00Z'), outcome: 'failed',
       });
     });
   }

@@ -15,6 +15,7 @@ const production = {
   FILE_STORAGE: 's3',
   S3_BUCKET: 'lendgrid-files',
   CLAMAV_HOST: 'clamav',
+  PUBLIC_API_URL: 'https://api.lendgrid.co.zw',
 };
 
 describe('loadConfig', () => {
@@ -23,6 +24,7 @@ describe('loadConfig', () => {
     expect(config.cookieSecure).toBe(true);
     expect(config.logFormat).toBe('json');
     expect(config.TRUST_PROXY).toBe(1);
+    expect(config.payPageUrl).toBe('https://app.lendgrid.co.zw');
   });
 
   it.each([
@@ -32,6 +34,7 @@ describe('loadConfig', () => {
     ['local-disk file storage', { FILE_STORAGE: 'local' }, /FILE_STORAGE/],
     ['no virus scanner', { CLAMAV_HOST: undefined }, /CLAMAV_HOST/],
     ['the console SMS sender (it logs OTP codes)', { SMS_PROVIDER: 'console' }, /SMS_PROVIDER/],
+    ['a plain-http API address for payment notifications', { PUBLIC_API_URL: 'http://api.lendgrid.co.zw' }, /PUBLIC_API_URL/],
   ])('refuses production with %s', (_, override, message) => {
     expect(() => loadConfig({ ...production, ...override })).toThrow(message);
   });

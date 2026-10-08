@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation';
 import type { DisbursementDto, FileUrlResponse, LoanDto } from '@lendgrid/schemas';
 import { useSession } from '@/components/app-shell';
 import { LoanStatePill } from '@/components/loans/loan-state-pill';
+import { LoanRepayments } from '@/components/payments/loan-repayments';
 import { Alert, Spinner } from '@/components/ui';
 import { ApiError } from '@/lib/api';
 import { formatDate, formatMoney } from '@/lib/format';
@@ -39,6 +40,8 @@ export default function LoanPage() {
   if (!loan) return error ? <Alert tone="danger" title={error} /> : <div className="grid place-items-center py-16 text-forest-700"><Spinner className="size-6" /></div>;
   const m = (d: string) => formatMoney(d, loan.currency);
   const f = loan.offer;
+  // Loans migrated from a lender's old book (S12 import, and the seed) have no offer key facts.
+  const hasFacts = typeof f?.principal === 'string' && Array.isArray(f.installments);
   const live = loan.disbursements.find((d) => d.status !== 'failed' && d.status !== 'cancelled');
 
   return (
@@ -61,6 +64,7 @@ export default function LoanPage() {
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.1fr_1fr]">
         <div className="space-y-6">
           <Panel title={loan.state === 'OFFERED' ? 'Offer (key facts sent to the borrower)' : 'Key facts'}>
+            {hasFacts ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               <Stat label="Borrowed" value={m(f.principal)} />
               <Stat label="Paid out" value={m(f.net_disbursed)} />
@@ -69,6 +73,14 @@ export default function LoanPage() {
               <Stat label="Fees" value={m(f.totals.fees)} />
               <Stat label="APR" value={`${(f.apr_bps / 100).toFixed(1)}%`} />
             </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <Stat label="Borrowed" value={m(loan.principal)} />
+                <Stat label="Paid out" value={loan.disbursed_on ? formatDate(loan.disbursed_on) : '–'} />
+                <Stat label="Matures" value={loan.maturity_on ? formatDate(loan.maturity_on) : '–'} />
+                <p className="col-span-full text-xs text-muted">Migrated from the lender’s previous system: no key-facts statement was issued in LendGrid.</p>
+              </div>
+            )}
             <p className="mt-3 text-xs text-muted">
               Offered {formatDate(loan.offered_at)}{loan.state === 'OFFERED' ? ` · expires ${formatDate(loan.offer_expires_at)}` : ''}
               {loan.accepted_at ? ` · accepted ${formatDate(loan.accepted_at)}` : ''}
@@ -76,23 +88,28 @@ export default function LoanPage() {
             {loan.contract_file_id ? <ContractLink fileId={loan.contract_file_id} /> : null}
           </Panel>
 
-          <Panel title={loan.schedule.length ? 'Repayment schedule' : 'Indicative schedule'} aside={loan.schedule.length ? null : <span className="text-xs text-muted">dates fixed when paid out</span>}>
+          {loan.schedule.length || hasFacts ? <Panel title={loan.schedule.length ? 'Repayment schedule' : 'Indicative schedule'} aside={loan.schedule.length ? null : <span className="text-xs text-muted">dates fixed when paid out</span>}>
             <table className="w-full text-sm">
               <thead className="text-left text-xs text-muted">
-                <tr><th className="py-1 font-semibold">#</th><th className="font-semibold">Due</th><th className="text-right font-semibold">Principal</th><th className="text-right font-semibold">Interest</th><th className="text-right font-semibold">Fees</th><th className="text-right font-semibold">Total</th></tr>
+                <tr><th className="py-1 font-semibold">#</th><th className="font-semibold">Due</th><th className="text-right font-semibold">Principal</th><th className="text-right font-semibold">Interest</th><th className="text-right font-semibold">Fees</th><th className="text-right font-semibold">Total</th>{loan.schedule.length ? <th className="text-right font-semibold">Paid</th> : null}</tr>
               </thead>
               <tbody className="divide-y divide-line tabular-nums">
-                {(loan.schedule.length ? loan.schedule.map((i) => ({ seq: i.seq, due: i.due_on, p: i.principal, int: i.interest, fee: i.fee, t: i.total }))
-                  : f.installments.map((i) => ({ seq: i.seq, due: i.due_on, p: i.principal, int: i.interest, fee: i.fee, t: i.total }))).map((i) => (
-                  <tr key={i.seq}><td className="py-1.5">{i.seq}</td><td>{i.due}</td><td className="text-right">{m(i.p)}</td><td className="text-right">{m(i.int)}</td><td className="text-right">{m(i.fee)}</td><td className="text-right font-semibold">{m(i.t)}</td></tr>
+                {(loan.schedule.length ? loan.schedule.map((i) => ({ seq: i.seq, due: i.due_on, p: i.principal, int: i.interest, fee: i.fee, t: i.total, paid: i.paid, status: i.status }))
+                  : f.installments.map((i) => ({ seq: i.seq, due: i.due_on, p: i.principal, int: i.interest, fee: i.fee, t: i.total, paid: null, status: null }))).map((i) => (
+                  <tr key={i.seq} className={i.status === 'paid' ? 'text-muted' : ''}>
+                    <td className="py-1.5">{i.seq}</td><td>{i.due}</td><td className="text-right">{m(i.p)}</td><td className="text-right">{m(i.int)}</td><td className="text-right">{m(i.fee)}</td><td className="text-right font-semibold">{m(i.t)}</td>
+                    {i.paid !== null ? <td className={`text-right ${i.status === 'paid' ? 'font-semibold text-forest-700' : i.status === 'partially_paid' ? 'text-warn' : ''}`}>{i.status === 'paid' ? '✓ ' : ''}{m(i.paid)}</td> : null}
+                  </tr>
                 ))}
               </tbody>
             </table>
             {loan.state === 'ACTIVE' ? <p className="mt-3 text-sm">Principal outstanding (ledger): <strong>{m(loan.principal_outstanding)}</strong></p> : null}
-          </Panel>
+          </Panel> : null}
         </div>
 
         <div className="space-y-6">
+          {loan.balances ? <LoanRepayments loan={loan} onChange={load} /> : null}
+
           {loan.state === 'OFFERED' && can('loan.offer') ? <AcceptPanel loan={loan} busy={busy} run={run} /> : null}
 
           {loan.state === 'PENDING_DISBURSEMENT' && !live && can('loan.disburse.create') ? <RequestPanel loan={loan} busy={busy} run={run} /> : null}

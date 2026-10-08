@@ -19,6 +19,7 @@ import { HealthModule } from './modules/health/health.controller.js';
 import { IdentityModule } from './modules/identity/index.js';
 import { LedgerModule } from './modules/ledger/index.js';
 import { LoansModule } from './modules/loans/index.js';
+import { PaymentsModule } from './modules/payments/index.js';
 import { ProductsModule } from './modules/products/index.js';
 import { StatementsModule } from './modules/statements/index.js';
 import { SyncModule } from './modules/sync/index.js';
@@ -29,7 +30,7 @@ class AppModule {
   static forRoot(config: AppConfig, database: Database, redis: Redis | null): DynamicModule {
     return {
       module: AppModule,
-      imports: [CoreModule.forRoot(config, database, redis), TenancyModule, AuditModule, IdentityModule, HealthModule, DecisioningModule, LedgerModule, ProductsModule, FilesModule, BorrowersModule, StatementsModule, ApplicationsModule, LoansModule, SyncModule],
+      imports: [CoreModule.forRoot(config, database, redis), TenancyModule, AuditModule, IdentityModule, HealthModule, DecisioningModule, LedgerModule, ProductsModule, FilesModule, BorrowersModule, StatementsModule, ApplicationsModule, LoansModule, PaymentsModule, SyncModule],
     };
   }
 }
@@ -52,6 +53,8 @@ export async function createApp(config: AppConfig, database: Database, redis: Re
   app.use(cookieParser());
   // Large enough for a six-month statement (up to 5,000 rows) sent with a score run.
   app.useBodyParser('json', { limit: '1mb' });
+  // Paynow posts its result-URL notifications form-encoded.
+  app.useBodyParser('urlencoded', { extended: false, limit: '20kb' });
   app.enableCors({ origin: config.WEB_ORIGIN.split(',').map((o) => o.trim()), credentials: true });
   app.useGlobalFilters(new ProblemFilter());
   app.enableShutdownHooks();

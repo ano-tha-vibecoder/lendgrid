@@ -43,10 +43,14 @@ const Env = z.object({
   // Wallet payouts. simulator: deterministic sandbox (dev/demo only); none: cash and bank only.
   PAYOUT_PROVIDER: z.enum(['simulator', 'none']).optional(),
   SCORING_URL: z.url().optional(),
+  /** The API as the outside world reaches it: gateways post payment notifications to <this>/v1/webhooks/… */
+  PUBLIC_API_URL: z.url().default('http://localhost:4000'),
+  /** Where borrowers open pay links (<this>/p/<org>/<token>). Defaults to the first WEB_ORIGIN. */
+  PAY_PAGE_URL: z.url().optional(),
   SCORING_TOKEN: z.string().min(32, 'SCORING_TOKEN must be at least 32 characters').optional(),
 });
 
-export type AppConfig = z.infer<typeof Env> & { cookieSecure: boolean; logFormat: 'json' | 'pretty' };
+export type AppConfig = z.infer<typeof Env> & { cookieSecure: boolean; logFormat: 'json' | 'pretty'; payPageUrl: string };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = Env.safeParse(env);
@@ -65,12 +69,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       !config.CLAMAV_HOST && 'CLAMAV_HOST: required in production (uploads must be virus-scanned)',
       config.SMS_PROVIDER === 'console' && 'SMS_PROVIDER: console would log OTP codes; not allowed in production',
       config.PAYOUT_PROVIDER === 'simulator' && 'PAYOUT_PROVIDER: the simulator moves no money; not allowed in production',
+      !config.PUBLIC_API_URL.startsWith('https://') && 'PUBLIC_API_URL: must use https:// in production (payment gateways post to it)',
     ].filter(Boolean);
     if (problems.length) throw new Error(`Invalid configuration:\n${problems.map((p) => `  ${p}`).join('\n')}`);
   }
   if (config.FILE_STORAGE === 's3' && !config.S3_BUCKET) throw new Error('Invalid configuration:\n  S3_BUCKET: required when FILE_STORAGE=s3');
   if (config.SCORING_URL && !config.SCORING_TOKEN) throw new Error('Invalid configuration:\n  SCORING_TOKEN: required when SCORING_URL is set');
-  return { ...config, cookieSecure: production, logFormat: config.LOG_FORMAT ?? (production ? 'json' : 'pretty') };
+  return {
+    ...config, cookieSecure: production, logFormat: config.LOG_FORMAT ?? (production ? 'json' : 'pretty'),
+    payPageUrl: (config.PAY_PAGE_URL ?? config.WEB_ORIGIN.split(',')[0]!.trim()).replace(/\/+$/, ''),
+  };
 }
 
 export const APP_CONFIG = Symbol('APP_CONFIG');

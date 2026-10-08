@@ -26,6 +26,7 @@ export const CHART_OF_ACCOUNTS: readonly AccountTemplate[] = [
   { code: 'RECOVERY_INCOME', type: 'income', name: 'Recoveries on written-off loans' },
   { code: 'WRITE_OFF_EXPENSE', type: 'expense', name: 'Loan write-off expense' },
   { code: 'SUSPENSE', type: 'liability', name: 'Unallocated receipts (suspense)' },
+  { code: 'LOAN_OVERPAYMENT', type: 'liability', name: 'Overpayments held for borrowers' },
   { code: 'INSURANCE_PAYABLE', type: 'liability', name: 'Credit insurance payable' },
   { code: 'OWNER_EQUITY', type: 'equity', name: 'Lending capital' },
   ...LEDGER_CHANNELS.flatMap((ch): AccountTemplate[] => [

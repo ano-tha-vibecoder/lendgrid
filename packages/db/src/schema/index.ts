@@ -8,3 +8,4 @@ export * from './sync.js';
 export * from './applications.js';
 export * from './statements.js';
 export * from './loans.js';
+export * from './payments.js';
