@@ -14,14 +14,23 @@ services:
   redis:
     image: redis:7
     ports: ["6379:6379"]
+  # MinIO stopped publishing minio/minio and minio/mc (Docker Hub and quay.io); Chainguard's free build is :latest only.
   minio:
-    image: minio/minio
+    image: cgr.dev/chainguard/minio:latest
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: lendgrid
       MINIO_ROOT_PASSWORD: lendgrid-dev
     ports: ["9000:9000", "9001:9001"]
     volumes: [miniodata:/data]
+  # Creates the S3_BUCKET from .env.example. The image has no shell, so credentials come via MC_HOST_<alias>.
+  minio-init:
+    image: cgr.dev/chainguard/minio-client:latest
+    command: mb --ignore-existing local/lendgrid-dev
+    environment:
+      MC_HOST_local: http://lendgrid:lendgrid-dev@minio:9000
+    depends_on: [minio]
+    restart: on-failure
   mailpit:
     image: axllent/mailpit
     ports: ["1025:1025", "8025:8025"]
