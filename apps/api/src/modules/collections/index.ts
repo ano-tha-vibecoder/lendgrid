@@ -1,8 +1,8 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Module, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import {
-  CaseUpdateRequest, CollectionActionRequest, DailyRunRequest, DispatchRequest, LANGUAGES, NotificationSettingsRequest, PromiseToPayRequest, TemplateUpdateRequest, WorklistQuery,
-  type CaseDetailDto, type CaseSummaryDto, type DailyRunDto, type DispatchResultDto, type NotificationDto, type NotificationSettingsDto, type TemplateDto,
+  CaseUpdateRequest, CollectionActionRequest, SmsTestRequest, DailyRunRequest, DispatchRequest, LANGUAGES, NotificationSettingsRequest, PromiseToPayRequest, TemplateUpdateRequest, WorklistQuery,
+  type CaseDetailDto, type CaseSummaryDto, type DailyRunDto, type DispatchResultDto, type NotificationDto, type NotificationSettingsDto, type SmsProviderDto, type TemplateDto,
 } from '@lendgrid/schemas';
 import { AppError } from '../../common/app-error.js';
 import { todayInHarare } from '../../common/business-date.js';
@@ -119,6 +119,21 @@ class CollectionsController {
     const asOf = body.as_of ?? today;
     if (asOf > today && this.config.NODE_ENV === 'production') throw new AppError(422, 'VALIDATION_FAILED', 'The daily job cannot run for a future date');
     return { data: await this.collections.runUpTo(p.tenantId, asOf) };
+  }
+
+  /** The SMS provider in use, its balance and the last two days' delivery. */
+  @RequirePermission('collection.manage')
+  @Get('notifications/sms-provider')
+  smsProvider(@CurrentPrincipal() p: Principal): Promise<SmsProviderDto> {
+    return this.notifications.providerStatus(p, this.config.ESMS_SENDER_ID ?? null);
+  }
+
+  /** Sends a test text to a staff phone (go-live checklist). */
+  @RequirePermission('collection.manage')
+  @Post('notifications/sms-test')
+  @HttpCode(200)
+  smsTest(@CurrentPrincipal() p: Principal, @Body(new ZodPipe(SmsTestRequest)) body: SmsTestRequest, @ReqMeta() meta: RequestMeta): Promise<{ provider_ref: string | null }> {
+    return this.notifications.sendTest(p, body.to, meta);
   }
 
   /** Sends queued messages that are due (the worker does this every few minutes). */

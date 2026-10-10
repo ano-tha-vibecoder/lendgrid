@@ -9,4 +9,7 @@ paths = [
   '''packages/db/test/migrate\.spec\.ts''',
   # Made-up Paynow integration keys used to test hash signing and verification (no real gateway is contacted).
   '''apps/api/src/common/payment-gateway\.spec\.ts''',
+  # Made-up eSMS Africa keys (esms_test_…) for a fake fetch and a fake local server; no real provider is contacted.
+  '''apps/api/src/common/sms-esms\.spec\.ts''',
+  '''apps/api/test/sms-esms\.e2e\.spec\.ts''',
 ]

@@ -41,6 +41,40 @@ the reason (`frequency_cap`, `consent_revoked`, `no_verified_phone`, `paid`, `ou
 
 `POST /v1/collections/dispatch` runs it on demand. In development (`SMS_PROVIDER=console`) messages are only logged.
 
+A failed send is retried on the next rounds (up to 5 attempts) **only** when the provider certainly did not take it
+(could not connect, rate limited, out of credit). A send that may have reached the provider (timeout, connection reset,
+provider 5xx) is marked `failed` at once and never retried, so a borrower is not texted twice. A message the provider
+refused (bad number, sender name not approved, bad key) fails at once too. The reason is on the message.
+
+After each dispatch the worker asks the provider what became of messages sent in the last 48 hours that are not yet
+delivered or failed; the loan page shows "delivered" or "not delivered" next to each sent reminder.
+
+## SMS provider (eSMS Africa)
+
+Messages go through eSMS Africa when `SMS_PROVIDER=esms`. Until then production runs with `none`: phone verification,
+offers (their acceptance code), pay links by SMS, receipts and reminders are all unavailable.
+
+1. **Account and sender name.** Open the eSMS Africa account, top it up, and apply for a sender name (up to 11
+   characters, e.g. the lender's short name) for Zimbabwe. Approval takes time: start early. Until approved, leave
+   `ESMS_SENDER_ID` unset and messages use the route's default sender.
+2. **Key.** In the eSMS dashboard, Developers → API Keys, create a **live** key (`esms_live_…`). It is a secret:
+   put it only in `.env.production` on the server (`chmod 600`) and in the secrets manager. Never in the repo, a
+   ticket or a chat. Production refuses a test key (`esms_test_…`), which delivers nothing.
+3. **Configure** in `.env.production`: `SMS_PROVIDER=esms`, `ESMS_API_KEY=esms_live_…`, `ESMS_SENDER_ID=…` (when
+   approved). Restart the API and the worker: `docker compose up -d api worker`.
+4. **Check** on `/collections/settings` → *Text messages (SMS)*: provider eSMS Africa, the balance, then **Send test**
+   to a staff phone. Then verify a staff member's phone on a test borrower (the code must arrive).
+5. **Watch** the balance: when it runs out, sends fail as "out of credit" and are retried for a few rounds, then fail.
+   Top up before that; the panel's *Last 48 hours* shows anything not delivered.
+
+**Rotating the key:** create the new key, update `.env.production`, restart `api worker`, send a test, then delete the
+old key in the eSMS dashboard. If a key may have leaked, delete it in the dashboard first (sending stops until the new
+one is in), then rotate.
+
+**Local testing:** `SMS_PROVIDER=esms` with an `esms_test_…` key in your own `.env` exercises the real API without
+delivering or billing. The automated tests use a fake eSMS server (`apps/api/test/sms-esms.e2e.spec.ts`) and never
+call eSMS.
+
 ## Wording
 Platform defaults in `packages/schemas/src/collections.ts` (`DEFAULT_TEMPLATES`, English, Shona, Ndebele). **The
 Shona and Ndebele texts are drafts pending review by native speakers**; bump `TEMPLATES_VERSION` when wording changes.
@@ -62,5 +96,4 @@ Payments are never taken on the phone.
 - **Worker down:** nothing is lost. The next run catches up up to 62 days; reminders for missed days expire rather than
   going out late.
 
-Not built yet: daily accrual (IFRS 9 style; MVP recognises interest when due), write-off, restructuring, a real SMS
-provider, SMS delivery reports.
+Not built yet: daily accrual (IFRS 9 style; MVP recognises interest when due), write-off, restructuring. SMS delivery is checked by polling (eSMS webhooks are not wired up).

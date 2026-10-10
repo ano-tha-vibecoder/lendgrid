@@ -20,7 +20,7 @@ migrated and its staff trained. Each step names an owner. Tick it, date it and k
 - [ ] A restore test passed on a production dump this month (`infra/scripts/restore-test.sh`) and is in the ops log.
 - [ ] Worker running (`docker compose ps worker`); a daily run shows under runs on `/collections/settings`.
 - [ ] S3 + ClamAV in use (`FILE_STORAGE=s3`); `PAYOUT_PROVIDER` is not `simulator`. **EcoCash B2C is not integrated yet**: until it is, the pilot pays out by cash or bank only (manual confirmation).
-- [ ] SMS provider live and tested on a staff phone in EN, SN and ND. **Not built yet** (only `console`/`none`): a go-live blocker.
+- [ ] SMS provider live: eSMS Africa account topped up, sender name approved, `SMS_PROVIDER=esms` with the live key in `.env.production` (collections.md "SMS provider"), a test text received on a staff phone, and a reminder read in EN, SN and ND.
 - [ ] Paynow channel switched from simulator to live with the partner's integration keys (repayments.md).
 - [ ] Alerts reach the on-call phone (incident-response.md): API down, worker job failed, disk > 80 %.
 - [ ] Latest `zap` and `ci` workflows green on the release commit; no open high findings in docs/security.

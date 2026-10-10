@@ -13,6 +13,9 @@ const BUCKET_STYLE: Record<ArrearsBucketDto, string> = {
   '90+': 'bg-danger text-white ring-danger',
 };
 
+/** What the SMS provider reported after sending. */
+const DELIVERY: Record<string, string> = { delivered: ' · delivered', failed: ' · not delivered', submitted: ' · with the network', queued: ' · with the network' };
+
 export function BucketPill({ bucket, dpd }: { bucket: ArrearsBucketDto; dpd: number }) {
   return (
     <span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${BUCKET_STYLE[bucket]}`}>
@@ -49,7 +52,7 @@ export function NotificationList({ items, show = 6 }: { items: NotificationDto[]
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold">{TEMPLATE_LABEL[n.template_code] ?? n.template_code} · {n.language.toUpperCase()}</span>
             <span className={n.status === 'sent' ? 'font-semibold text-forest-700' : n.status === 'queued' ? 'text-warn' : 'text-muted'}>
-              {n.status === 'sent' ? `Sent ${formatDate(n.sent_at!)}` : n.status === 'queued' ? `Queued for ${formatDate(n.scheduled_for)}` : n.status === 'suppressed' ? SUPPRESSED[n.suppression_reason ?? ''] ?? 'held back' : n.status}
+              {n.status === 'sent' ? `Sent ${formatDate(n.sent_at!)}${DELIVERY[n.delivery_status ?? ''] ?? ''}` : n.status === 'queued' ? `Queued for ${formatDate(n.scheduled_for)}` : n.status === 'suppressed' ? SUPPRESSED[n.suppression_reason ?? ''] ?? 'held back' : n.status}
             </span>
           </div>
           <p className="mt-1 text-ink-soft [overflow-wrap:anywhere]">{n.body}</p>

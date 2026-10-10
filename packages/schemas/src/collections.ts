@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ZimMobile } from './borrowers.js';
 import { BusinessDate, Decimal } from './products.js';
 
 export const LANGUAGES = ['en', 'sn', 'nd'] as const;
@@ -91,6 +92,8 @@ export interface NotificationDto {
   scheduled_for: string;
   sent_at: string | null;
   last_error: string | null;
+  /** From the SMS provider once sent: queued, submitted (with the network), delivered, failed, or unknown. */
+  delivery_status: 'queued' | 'submitted' | 'delivered' | 'failed' | 'unknown' | null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -193,4 +196,22 @@ export interface DispatchResultDto {
   suppressed: number;
   failed: number;
   waiting: number;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// SMS provider (S13)
+
+/** A staff phone to receive a test message (go-live check). */
+export const SmsTestRequest = z.object({ to: ZimMobile });
+export type SmsTestRequest = z.infer<typeof SmsTestRequest>;
+
+export interface SmsProviderDto {
+  /** console (development), none (sending refused) or esms (eSMS Africa). */
+  provider: 'console' | 'none' | 'esms';
+  sender_id: string | null;
+  /** Prepaid balance as the provider reports it (display only). */
+  balance: { amount: string; currency: string } | null;
+  balance_error: string | null;
+  /** Last two days: messages taken by the provider and what it reported. */
+  last_48h: { sent: number; delivered: number; failed: number; pending: number };
 }

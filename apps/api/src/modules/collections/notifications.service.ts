@@ -1,13 +1,14 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, asc, count, desc, eq, gte, lte } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, lte } from 'drizzle-orm';
 import { newId, notificationSettings, notificationTemplates, notifications, withTenant, type Db, type Language, type SuppressionReason, type Tx } from '@lendgrid/db';
 import {
-  DEFAULT_TEMPLATES, renderTemplate, TEMPLATE_CODES, type DispatchResultDto, type NotificationDto, type NotificationSettingsDto, type TemplateCode, type TemplateDto,
+  DEFAULT_TEMPLATES, renderTemplate, TEMPLATE_CODES, type DispatchResultDto, type NotificationDto, type NotificationSettingsDto, type SmsProviderDto, type TemplateCode, type TemplateDto,
 } from '@lendgrid/schemas';
 import { AppError } from '../../common/app-error.js';
 import { CryptoService } from '../../common/crypto.service.js';
 import { DB } from '../../common/database.js';
-import { SMS_SENDER, type SmsSender } from '../../common/sms.js';
+import { RateLimiter } from '../../common/rate-limiter.js';
+import { SMS_SENDER, SmsSendError, type SmsDeliveryStatus, type SmsSender } from '../../common/sms.js';
 import { AuditService, type RequestMeta } from '../audit/index.js';
 import { BorrowersService, ConsentsService } from '../borrowers/index.js';
 import type { Principal } from '../identity/index.js';
@@ -55,7 +56,41 @@ export class NotificationsService {
     private readonly borrowers: BorrowersService,
     private readonly consents: ConsentsService,
     private readonly loans: LoansService,
+    private readonly limiter: RateLimiter,
   ) {}
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // The SMS provider (admin checks at go-live and after)
+
+  async providerStatus(p: Principal, senderId: string | null): Promise<SmsProviderDto> {
+    let balance: SmsProviderDto['balance'] = null;
+    let balanceError: string | null = null;
+    try {
+      balance = await this.sms.balance();
+    } catch (err) {
+      balanceError = (err as AppError).detail ?? (err as Error).message;
+    }
+    const since = new Date(Date.now() - 2 * 86_400_000);
+    const rows = await withTenant(this.db, p.tenantId, (tx) => tx.select({ d: notifications.deliveryStatus, n: count() }).from(notifications)
+      .where(and(eq(notifications.status, 'sent'), gte(notifications.sentAt, since))).groupBy(notifications.deliveryStatus));
+    const n = (s: string | null) => rows.filter((r) => r.d === s).reduce((t, r) => t + Number(r.n), 0);
+    return {
+      provider: this.sms.name as SmsProviderDto['provider'], sender_id: senderId, balance, balance_error: balanceError,
+      last_48h: { sent: rows.reduce((t, r) => t + Number(r.n), 0), delivered: n('delivered'), failed: n('failed'), pending: n('queued') + n('submitted') },
+    };
+  }
+
+  /** Sends a fixed test text to a staff phone (go-live check). Rate-limited; audited with the number masked. */
+  async sendTest(p: Principal, to: string, meta: RequestMeta): Promise<{ provider_ref: string | null }> {
+    const wait = await this.limiter.hit(`sms-test:${p.tenantId}`, 5, 60 * 60_000);
+    if (wait > 0) throw new AppError(429, 'RATE_LIMITED', 'Too many test messages', `Try again in ${Math.ceil(wait / 60)} minute(s).`, undefined, { 'Retry-After': String(wait) });
+    const sent = await this.sms.send(to, 'LendGrid test message: text messages from your lending system are working. No reply needed.');
+    await withTenant(this.db, p.tenantId, (tx) => this.audit.record(tx, {
+      tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'sms.test', entityType: 'tenant', entityId: p.tenantId,
+      after: { provider: this.sms.name, to: `${to.slice(0, 6)}****${to.slice(-2)}`, provider_ref: sent.providerRef }, meta,
+    }));
+    return { provider_ref: sent.providerRef };
+  }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Settings and wording
@@ -158,20 +193,54 @@ export class NotificationsService {
         const [today] = await tx.select({ n: count() }).from(notifications).where(and(eq(notifications.borrowerId, n.borrowerId), eq(notifications.status, 'sent'), gte(notifications.sentAt, dayStart)));
         const [week] = await tx.select({ n: count() }).from(notifications).where(and(eq(notifications.borrowerId, n.borrowerId), eq(notifications.status, 'sent'), gte(notifications.sentAt, new Date(now.getTime() - 7 * 86_400_000))));
         if ((today?.n ?? 0) >= settings.max_per_day || (week?.n ?? 0) >= settings.max_per_week) return suppress('frequency_cap');
+        let sent: { providerRef: string | null };
         try {
-          await this.sms.send(this.crypto.decrypt(n.toAddressEnc, toAad(tenantId, id)).toString('utf8'), n.bodyRendered);
+          sent = await this.sms.send(this.crypto.decrypt(n.toAddressEnc, toAad(tenantId, id)).toString('utf8'), n.bodyRendered);
         } catch (err) {
           const attempts = n.attempts + 1;
-          await tx.update(notifications).set({ attempts, lastError: (err as Error).message.slice(0, 300), ...(attempts >= MAX_ATTEMPTS ? { status: 'failed' as const } : {}) }).where(eq(notifications.id, id));
-          return attempts >= MAX_ATTEMPTS ? ('failed' as const) : ('waiting' as const);
+          // Only a send the provider certainly did not take is tried again; a possibly-delivered one never is.
+          const final = attempts >= MAX_ATTEMPTS || (err instanceof SmsSendError && err.kind !== 'retryable');
+          const reason = err instanceof SmsSendError && err.kind === 'unknown' ? `${err.detail ?? err.message} Not retried, so the borrower is not texted twice.` : (err as AppError).detail ?? (err as Error).message;
+          await tx.update(notifications).set({ attempts, lastError: reason.slice(0, 300), ...(final ? { status: 'failed' as const } : {}) }).where(eq(notifications.id, id));
+          return final ? ('failed' as const) : ('waiting' as const);
         }
-        await tx.update(notifications).set({ status: 'sent', sentAt: now, attempts: n.attempts + 1, lastError: null }).where(eq(notifications.id, id));
+        await tx.update(notifications).set({
+          status: 'sent', sentAt: now, attempts: n.attempts + 1, lastError: null, provider: this.sms.name as 'console' | 'esms',
+          providerRef: sent.providerRef?.slice(0, 100) ?? null, deliveryStatus: sent.providerRef ? 'submitted' : null,
+        }).where(eq(notifications.id, id));
         return 'sent' as const;
       });
       if (outcome !== 'skip') result[outcome] += 1;
     }
     if (result.sent || result.failed) this.logger.log(`Tenant ${tenantId}: ${result.sent} sent, ${result.suppressed} held back, ${result.failed} failed`);
     return result;
+  }
+
+  /**
+   * Asks the provider what became of messages it took in the last two days that are not yet delivered or failed.
+   * Reads first, calls the provider outside any transaction, then writes each answer: no row is locked while waiting.
+   */
+  async refreshDelivery(tenantId: string, now: Date = new Date()): Promise<{ checked: number; delivered: number; failed: number }> {
+    const out = { checked: 0, delivered: 0, failed: 0 };
+    const open = await withTenant(this.db, tenantId, (tx) => tx.select({ id: notifications.id, ref: notifications.providerRef }).from(notifications)
+      .where(and(eq(notifications.status, 'sent'), inArray(notifications.deliveryStatus, ['queued', 'submitted']), isNotNull(notifications.providerRef),
+        eq(notifications.provider, this.sms.name as 'console' | 'esms'), gte(notifications.sentAt, new Date(now.getTime() - 2 * 86_400_000))))
+      .orderBy(asc(notifications.sentAt)).limit(200));
+    for (const row of open) {
+      let status: SmsDeliveryStatus | null;
+      try {
+        status = await this.sms.status(row.ref!);
+      } catch {
+        continue; // the provider is unreachable: the next round asks again
+      }
+      if (!status) continue;
+      out.checked += 1;
+      if (status === 'delivered') out.delivered += 1;
+      if (status === 'failed') out.failed += 1;
+      await withTenant(this.db, tenantId, (tx) => tx.update(notifications).set({ deliveryStatus: status, deliveryCheckedAt: now }).where(eq(notifications.id, row.id)));
+    }
+    if (out.failed) this.logger.warn(`Tenant ${tenantId}: ${out.failed} message(s) reported undelivered by ${this.sms.name}`);
+    return out;
   }
 
   async list(p: Principal, filter: { loanId?: string; borrowerId?: string }): Promise<NotificationDto[]> {
@@ -185,6 +254,7 @@ export class NotificationsService {
     return rows.map((n) => ({
       id: n.id, borrower_id: n.borrowerId, loan_id: n.loanId, template_code: n.templateCode, language: n.language, body: n.bodyRendered, status: n.status,
       suppression_reason: n.suppressionReason, scheduled_for: n.scheduledFor.toISOString(), sent_at: n.sentAt?.toISOString() ?? null, last_error: n.lastError,
+      delivery_status: n.deliveryStatus,
     }));
   }
 
