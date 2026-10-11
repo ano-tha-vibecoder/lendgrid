@@ -9,7 +9,7 @@ import { REDIS } from './redis.js';
 import { ConsoleSmsSender, SMS_SENDER, UnavailableSmsSender } from './sms.js';
 import { EsmsSmsSender } from './sms-esms.js';
 import { AfricalaSmsSender } from './sms-africala.js';
-import { PAYOUT_PROVIDER, SimulatedPayoutProvider, UnavailablePayoutProvider } from './payout-provider.js';
+import { EcoPayBatchProvider, PAYOUT_PROVIDER, SimulatedPayoutProvider, UnavailablePayoutProvider } from './payout-provider.js';
 import { HttpStatementExtractor, STATEMENT_EXTRACTOR, UnconfiguredExtractor } from './statement-extractor.js';
 import { LocalDiskStorage, OBJECT_STORAGE, S3Storage, type ObjectStorage } from './storage.js';
 import { ClamdScanner, NoopScanner, VIRUS_SCANNER } from './virus-scan.js';
@@ -53,8 +53,9 @@ export class CoreModule {
         { provide: SMS_SENDER, useValue: sms },
         {
           provide: PAYOUT_PROVIDER,
-          useValue:
-            (config.PAYOUT_PROVIDER ?? (config.NODE_ENV === 'production' ? 'none' : 'simulator')) === 'simulator' ? new SimulatedPayoutProvider() : new UnavailablePayoutProvider(),
+          useValue: ((mode) => (mode === 'simulator' ? new SimulatedPayoutProvider() : mode === 'ecopay_batch' ? new EcoPayBatchProvider() : new UnavailablePayoutProvider()))(
+            config.PAYOUT_PROVIDER ?? (config.NODE_ENV === 'production' ? 'none' : 'simulator'),
+          ),
         },
         {
           provide: STATEMENT_EXTRACTOR,

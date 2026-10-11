@@ -2,7 +2,8 @@ import { Body, Controller, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe,
 import { z } from 'zod';
 import {
   DisbursementCancelRequest, DisbursementConfirmRequest, DisbursementCreateRequest, LoanListQuery, OfferAcceptRequest, OfferCancelRequest,
-  type DisbursementDto, type LoanDto, type LoanSummaryDto,
+  PayoutBatchCreateRequest, PayoutResultsRequest,
+  type DisbursementDto, type LoanDto, type LoanSummaryDto, type PayoutBatchDetailDto, type PayoutQueueDto, type PayoutResultsDto,
 } from '@lendgrid/schemas';
 import { AppError } from '../../common/app-error.js';
 import { ZodPipe } from '../../common/zod.pipe.js';
@@ -15,6 +16,7 @@ import { LedgerModule } from '../ledger/index.js';
 import { ProductsModule } from '../products/index.js';
 import { TenancyModule } from '../tenancy/index.js';
 import { LoansService } from './loans.service.js';
+import { PayoutBatchesService } from './payout-batches.service.js';
 
 export { LoansService, type AppliedRepayment, type DailyLoanResult, type MigrationPlan, type PortfolioRow, type RepaymentTarget } from './loans.service.js';
 
@@ -119,10 +121,55 @@ class LoansController {
   }
 }
 
+/**
+ * EcoCash wallet payouts by EcoPay batch file (PAYOUT_PROVIDER=ecopay_batch). Finance work: the payouts were already
+ * approved by a checker; these routes group them, hand out the upload file and record EcoPay's results.
+ */
+@Controller('payout-batches')
+class PayoutBatchesController {
+  constructor(private readonly batches: PayoutBatchesService) {}
+
+  @RequirePermission('loan.disburse.approve')
+  @Get()
+  queue(@CurrentPrincipal() p: Principal): Promise<PayoutQueueDto> {
+    return this.batches.queue(p);
+  }
+
+  @RequirePermission('loan.disburse.approve')
+  @Post()
+  @HttpCode(201)
+  create(@CurrentPrincipal() p: Principal, @Body(new ZodPipe(PayoutBatchCreateRequest)) body: PayoutBatchCreateRequest, @ReqMeta() meta: RequestMeta): Promise<PayoutBatchDetailDto> {
+    return this.batches.create(p, body.currency, meta);
+  }
+
+  @RequirePermission('loan.disburse.approve')
+  @Get(':id')
+  detail(@CurrentPrincipal() p: Principal, @Param('id', uuid()) id: string): Promise<PayoutBatchDetailDto> {
+    return this.batches.detail(p, id);
+  }
+
+  /** The EcoPay upload file (wallet numbers in full: each download is logged as PII access). */
+  @RequirePermission('loan.disburse.approve')
+  @Post(':id/file')
+  @HttpCode(200)
+  file(@CurrentPrincipal() p: Principal, @Param('id', uuid()) id: string, @ReqMeta() meta: RequestMeta): Promise<{ filename: string; csv: string }> {
+    return this.batches.file(p, id, meta);
+  }
+
+  @RequirePermission('loan.disburse.approve')
+  @Post(':id/results')
+  @HttpCode(200)
+  results(
+    @CurrentPrincipal() p: Principal, @Param('id', uuid()) id: string, @Body(new ZodPipe(PayoutResultsRequest)) body: PayoutResultsRequest, @ReqMeta() meta: RequestMeta,
+  ): Promise<PayoutResultsDto> {
+    return this.batches.importResults(p, id, body.csv, body.dry_run, meta);
+  }
+}
+
 @Module({
   imports: [AuditModule, ApplicationsModule, BorrowersModule, FilesModule, LedgerModule, ProductsModule, TenancyModule],
-  controllers: [LoansController],
-  providers: [LoansService],
+  controllers: [LoansController, PayoutBatchesController],
+  providers: [LoansService, PayoutBatchesService],
   exports: [LoansService],
 })
 export class LoansModule {}

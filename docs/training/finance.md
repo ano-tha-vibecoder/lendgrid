@@ -9,6 +9,14 @@ authentication is required.
    book. A difference you cannot explain is an incident.
 2. **Payments → Suspense**: unmatched receipts. Match what you can and chase the rest with the branch.
 3. **Payouts waiting for approval** (on Loans): approve only what you did not request.
+   **EcoCash payouts** (Payouts page, when the lender pays wallets through EcoPay): approved wallet payouts wait there.
+   - **Create batch** (per currency), then **Download file**. The file has full wallet numbers: don't put it on a
+     shared drive, and delete it once uploaded. Every download is recorded.
+   - Upload it in the EcoPay portal and approve the payment there.
+   - When EcoPay has processed it, export its results report and **Import** it on the batch: **Check file** first,
+     read every refused row, then **Apply**. Paid loans become active (ledger entry posted); failed ones can be paid
+     out again, to a corrected wallet if needed. Rows still pending stay waiting: import a later results file.
+   - Never pay a waiting or refused payout again by hand. If EcoPay says paid but LendGrid refuses the row, escalate.
 4. **Payment reversals** waiting: approve only with a reason you can evidence. The system reverses every entry of the
    payment and reopens a repaid loan if needed.
 

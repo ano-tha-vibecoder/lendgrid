@@ -55,8 +55,9 @@ const Env = z.object({
   /** Override for tests; defaults to https://api2.smsala.com. */
   AFRICALA_BASE_URL: blankAsUnset(z.url().optional()),
   // Statement extraction service (services/scoring). Unset: statement analysis returns 503; everything else works.
-  // Wallet payouts. simulator: deterministic sandbox (dev/demo only); none: cash and bank only.
-  PAYOUT_PROVIDER: z.enum(['simulator', 'none']).optional(),
+  // Wallet payouts. simulator: deterministic sandbox (dev/demo only); none: cash and bank only;
+  // ecopay_batch: EcoCash wallet payouts by EcoPay upload file and imported results (docs/runbooks/payouts.md).
+  PAYOUT_PROVIDER: blankAsUnset(z.enum(['simulator', 'none', 'ecopay_batch']).optional()),
   SCORING_URL: z.url().optional(),
   /** The API as the outside world reaches it: gateways post payment notifications to <this>/v1/webhooks/… */
   PUBLIC_API_URL: z.url().default('http://localhost:4000'),

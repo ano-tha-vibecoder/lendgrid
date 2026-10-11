@@ -134,7 +134,7 @@ const MAX_CODE_ATTEMPTS = 5;
 const CLEARING: Record<DisbursementChannel, string> = { cash: 'DISBURSEMENT_CLEARING:CASH', bank: 'DISBURSEMENT_CLEARING:BANK', ecocash: 'DISBURSEMENT_CLEARING:ECOCASH' };
 
 const notFound = () => new AppError(404, 'NOT_FOUND', 'Loan not found');
-const destAad = (tenantId: string, id: string) => `${tenantId}|disbursements.destination|${id}`;
+export const destAad = (tenantId: string, id: string) => `${tenantId}|disbursements.destination|${id}`;
 const fmt = (minor: bigint, currency: string) => toDecimalString(money(minor, currency));
 const maskTail = (s: string) => `****${s.slice(-4)}`;
 
@@ -326,7 +326,8 @@ export class LoansService {
       const row = await this.loadDisbursement(tx, id, true);
       if (row.status !== 'pending_approval') throw new AppError(409, 'INVALID_STATE', `This disbursement is ${row.status}`);
       if (row.makerId === p.userId) throw new AppError(403, 'MAKER_CHECKER', 'You requested this disbursement, so someone else must approve it');
-      const wallet = row.channel === 'ecocash';
+      // Batch mode (EcoPay): the approved wallet payout waits for a payout batch instead of going out now.
+      const wallet = row.channel === 'ecocash' && this.payouts.mode === 'instant';
       const [out] = await tx
         .update(disbursements)
         .set({ status: wallet ? 'sent' : 'approved', checkerId: p.userId, approvedAt: new Date(), ...(wallet ? { attempts: 1, sentAt: new Date() } : {}) })
@@ -335,7 +336,7 @@ export class LoansService {
       await this.audit.record(tx, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'disbursement.approve', entityType: 'disbursement', entityId: id, meta });
       return out!;
     });
-    if (d.channel === 'ecocash') {
+    if (d.status === 'sent') {
       const msisdn = this.crypto.decrypt(d.destinationEnc!, destAad(p.tenantId, id)).toString('utf8');
       let result: PayoutResult;
       try {
@@ -361,6 +362,9 @@ export class LoansService {
   async checkWithProvider(p: Principal, id: string, meta: RequestMeta): Promise<DisbursementDto> {
     const d = await withTenant(this.db, p.tenantId, (tx) => this.loadDisbursement(tx, id));
     if (d.channel !== 'ecocash' || (d.status !== 'sent' && d.status !== 'unknown')) throw new AppError(409, 'INVALID_STATE', `Nothing to check: this disbursement is ${d.status}`);
+    if (d.batchId) {
+      throw new AppError(409, 'INVALID_STATE', 'This payout went out in an EcoPay batch', "It is confirmed or failed by importing EcoPay's results file for the batch (Payouts page).");
+    }
     let result: PayoutResult;
     try {
       result = await this.payouts.lookup(d.id);
@@ -376,7 +380,8 @@ export class LoansService {
     await withTenant(this.db, p.tenantId, async (tx) => {
       const d = await this.loadDisbursement(tx, id, true);
       // A wallet payout that was sent may have moved money: it can only be resolved, not cancelled.
-      if (d.status !== 'pending_approval' && !(d.status === 'approved' && d.channel !== 'ecocash')) {
+      // An approved wallet payout not yet in a batch (EcoPay batch mode) has not left either.
+      if (d.status !== 'pending_approval' && !(d.status === 'approved' && d.batchId === null)) {
         throw new AppError(409, 'INVALID_STATE', `A disbursement that is ${d.status} cannot be cancelled`);
       }
       await tx.update(disbursements).set({ status: 'cancelled', cancelReason: reason }).where(eq(disbursements.id, id));
@@ -411,6 +416,11 @@ export class LoansService {
    * Money confirmed out: in ONE transaction the disbursement is confirmed, the DISBURSEMENT entry posted, the schedule
    * fixed from today's business date and the loan activated. Replays find the entry by its idempotency key.
    */
+  /** EcoPay results import (PayoutBatchesService): the provider paid this batched payout. Idempotent. */
+  async confirmBatchedPayout(p: Principal, id: string, providerRef: string, meta: RequestMeta): Promise<void> {
+    await this.finalize(p, id, { providerRef, confirmedBy: p.userId }, meta);
+  }
+
   private async finalize(p: Principal, id: string, how: { providerRef: string; confirmedBy: string | null }, meta: RequestMeta): Promise<void> {
     const first = await withTenant(this.db, p.tenantId, (tx) => this.loadDisbursement(tx, id));
     const loanRow = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, first.loanId));
@@ -958,7 +968,9 @@ export class LoansService {
       case 'PENDING_DISBURSEMENT':
         if (!live) return ['Request the disbursement (cash, bank or EcoCash).'];
         if (live.status === 'pending_approval') return ['A second person with disbursement approval rights must approve it.'];
+        if (live.status === 'approved' && live.channel === 'ecocash') return ['Approved: waiting to go out in the next EcoPay payout batch (Payouts page).'];
         if (live.status === 'approved') return ['Record the cash receipt or bank transfer reference once the money is paid.'];
+        if (live.batchId) return ["Sent in an EcoPay batch: import EcoPay's results file on the Payouts page. Do not send it again."];
         return ['The wallet payout is waiting for the provider. Check with the provider; do not send it again.'];
       default:
         return [];
@@ -971,7 +983,7 @@ export class LoansService {
       id: r.id, loan_id: r.loanId, channel: r.channel, amount: fmt(r.amountMinor, r.currency), currency: r.currency as 'USD' | 'ZWG', destination: r.destinationMasked,
       status: r.status, maker: { id: r.makerId, name: names.get(r.makerId) ?? null }, checker: r.checkerId ? { id: r.checkerId, name: names.get(r.checkerId) ?? null } : null,
       approved_at: r.approvedAt?.toISOString() ?? null, provider_ref: r.providerRef, last_error: r.lastError, attempts: r.attempts,
-      confirmed_at: r.confirmedAt?.toISOString() ?? null, created_at: r.createdAt.toISOString(),
+      confirmed_at: r.confirmedAt?.toISOString() ?? null, created_at: r.createdAt.toISOString(), batch_id: r.batchId,
     }));
   }
 

@@ -38,3 +38,10 @@ export function parseCsvRecords(text: string): { line: number; fields: string[] 
 
 /** Header cell → snake_case key: "Legacy Loan Number" → legacy_loan_number. */
 export const csvKey = (h: string) => h.trim().toLowerCase().replace(/[\s-]+/g, '_');
+
+/** A spreadsheet-safe CSV cell: quoted when needed, and never read as a formula (CSV injection). */
+export function csvCell(v: string | number | bigint | null | undefined): string {
+  let s = v === null || v === undefined ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
