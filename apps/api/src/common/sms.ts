@@ -35,6 +35,21 @@ export class SmsSendError extends AppError {
   }
 }
 
+/** Connection errors where the request never reached the provider: safe to send again. */
+export const NOT_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'CERT_HAS_EXPIRED']);
+
+/** The network error code of a failed fetch (`timeout` for an abort), or '' when there is none. */
+export function errorCode(err: unknown): string {
+  const e = err as { name?: string; code?: string; cause?: { code?: string } };
+  if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return 'timeout';
+  return e?.cause?.code ?? e?.code ?? '';
+}
+
+/** Provider messages may echo the number or text back: keep only a short, digit-free summary. */
+export function safe(message: string): string {
+  return message.replace(/\+?\d[\d\s-]{5,}/g, '[number]').slice(0, 120);
+}
+
 /** Development sender: logs the message and keeps the last 50 in memory (tests read them). Never in production. */
 export class ConsoleSmsSender implements SmsSender {
   readonly name = 'console';

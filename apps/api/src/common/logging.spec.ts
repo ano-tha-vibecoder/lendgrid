@@ -10,6 +10,8 @@ describe('redact (no PII in logs)', () => {
     ['local mobile', 'sms to 0771234567', '[phone]'],
     ['account number', 'acct 1234567890123', '[number]'],
     ['eSMS API key', 'sms provider rejected key esms_live_s3cr3tKeyAbC9', '[esms-key]'],
+    ['Africala token in JSON', 'body {"apiToken":"notARealToken99","x":1}', '[api-token]'],
+    ['Africala token in a URL', 'GET /sender/List?apiToken=fakeTokenForTests&x=1', '[api-token]'],
     ['jwt', 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl', '[jwt]'],
     [
       'refresh token',

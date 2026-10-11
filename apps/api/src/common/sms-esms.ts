@@ -1,10 +1,8 @@
-import { SmsSendError, type SmsDeliveryStatus, type SmsSender } from './sms.js';
+import { errorCode, NOT_SENT, safe, SmsSendError, type SmsDeliveryStatus, type SmsSender } from './sms.js';
 
 /** eSMS Africa's production API (from their official SDKs, github.com/eSMS-Africa). */
 export const ESMS_DEFAULT_BASE_URL = 'https://sms.esmsafrica.io/api';
 const TIMEOUT_MS = 15_000;
-/** Connection errors where the request never reached the provider: safe to send again. */
-const NOT_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'CERT_HAS_EXPIRED']);
 const STATUSES: Record<string, SmsDeliveryStatus> = {
   queued: 'queued', scheduled: 'queued', pending: 'queued', submitted: 'submitted', sent: 'submitted', accepted: 'submitted',
   delivered: 'delivered', failed: 'failed', rejected: 'failed', undelivered: 'failed', expired: 'failed',
@@ -77,12 +75,6 @@ export class EsmsSmsSender implements SmsSender {
   }
 }
 
-function errorCode(err: unknown): string {
-  const e = err as { name?: string; code?: string; cause?: { code?: string } };
-  if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return 'timeout';
-  return e?.cause?.code ?? e?.code ?? '';
-}
-
 /** eSMS errors look like {"detail": {"code": "...", "message": "..."}} or {"detail": "..."}. */
 function problem(json: Record<string, unknown> | null, status: number): { code: string; message: string } {
   const detail = json?.detail ?? json;
@@ -91,9 +83,4 @@ function problem(json: Record<string, unknown> | null, status: number): { code: 
     return { code: typeof d.code === 'string' ? d.code : '', message: typeof d.message === 'string' ? d.message : `HTTP ${status}` };
   }
   return { code: '', message: typeof detail === 'string' ? detail : `HTTP ${status}` };
-}
-
-/** Provider messages may echo the number or text back: keep only a short, digit-free summary. */
-function safe(message: string): string {
-  return message.replace(/\+?\d[\d\s-]{5,}/g, '[number]').slice(0, 120);
 }
