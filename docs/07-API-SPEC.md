@@ -183,6 +183,13 @@ rbz_return, currency, as_of?}` (synchronous, 201 with the export; default as of 
 `GET /exports/{id}/url` (short-lived link, audited) (`report.export`). Every report carries `par_definition`.
 Not yet: vintages, audit-log export.
 
+### 2.8a SMS provider
+`GET /notifications/sms-provider` → `{provider: console|none|esms, sender_id, balance, balance_error, last_48h}`;
+`POST /notifications/sms-test {to}` sends a fixed test text to a staff phone (5 an hour per tenant, audited with the
+number masked). Both `collection.manage`. Notifications carry `delivery_status` once sent. A send that fails on a staff
+action (phone verification, offer code, pay link) returns 502 `SMS_SEND_FAILED`; its `detail` says whether it may still
+arrive. Runbook: collections.md "SMS provider".
+
 ### 2.9a Loan-book migration (go-live)
 ```
 POST   /loan-imports    {csv, cutover_on, filename?, tolerance = "1.00", accept_mismatches = false, dry_run = true}

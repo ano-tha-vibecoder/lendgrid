@@ -9,6 +9,7 @@ describe('redact (no PII in logs)', () => {
     ['international mobile', 'sms to +263 77 123 4567', '[phone]'],
     ['local mobile', 'sms to 0771234567', '[phone]'],
     ['account number', 'acct 1234567890123', '[number]'],
+    ['eSMS API key', 'sms provider rejected key esms_live_s3cr3tKeyAbC9', '[esms-key]'],
     ['jwt', 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl', '[jwt]'],
     [
       'refresh token',

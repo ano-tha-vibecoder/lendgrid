@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import type { DailyRunDto, NotificationSettingsDto, TemplateDto } from '@lendgrid/schemas';
+import type { DailyRunDto, NotificationSettingsDto, SmsProviderDto, TemplateDto } from '@lendgrid/schemas';
 import { useSession } from '@/components/app-shell';
 import { TEMPLATE_LABEL } from '@/components/collections/bits';
 import { errorText, SmallBtn } from '@/components/payments/payment-bits';
@@ -81,6 +81,8 @@ export default function CollectionsSettingsPage() {
         </Panel>
       </div>
 
+      {can('collection.manage') ? <SmsPanel /> : null}
+
       <Panel title="Daily job" className="mt-6">
         <p className="mb-3 text-sm text-muted">Runs every morning: interest and fees falling due, aging, penalties, cases and reminders. A missed day is caught up the next morning.</p>
         {can('collection.run') ? <div className="mb-3"><SmallBtn disabled={busy} onClick={() => void run('Daily job finished', async () => {
@@ -100,6 +102,59 @@ export default function CollectionsSettingsPage() {
         )}
       </Panel>
     </>
+  );
+}
+
+const PROVIDER = { esms: 'eSMS Africa', console: 'Development (messages are only logged)', none: 'None: text messages are switched off' } as const;
+
+/** The SMS provider in use, its balance, the last two days' delivery, and a test text to a staff phone. */
+function SmsPanel() {
+  const { call } = useSession();
+  const [status, setStatus] = useState<SmsProviderDto | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [to, setTo] = useState('');
+  const [result, setResult] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    call<SmsProviderDto>('/notifications/sms-provider').then(setStatus).catch((e: unknown) => setError(errorText(e)));
+  }, [call]);
+  const test = async () => {
+    setBusy(true);
+    setResult(null);
+    setError(null);
+    try {
+      await call('/notifications/sms-test', { method: 'POST', body: { to } });
+      setResult('Sent. It should arrive within a minute.');
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel title="Text messages (SMS)" className="mt-6">
+      {!status && !error ? <Spinner /> : null}
+      {status ? (
+        <>
+          <dl className="grid gap-3 text-sm sm:grid-cols-4">
+            <div><dt className="text-xs text-muted">Provider</dt><dd className={`font-semibold ${status.provider === 'none' ? 'text-danger' : ''}`}>{PROVIDER[status.provider]}</dd></div>
+            <div><dt className="text-xs text-muted">Sender name</dt><dd className="font-semibold">{status.sender_id ?? (status.provider === 'esms' ? 'Route default' : '–')}</dd></div>
+            <div><dt className="text-xs text-muted">Balance</dt><dd className="font-semibold tabular-nums">{status.balance ? `${status.balance.currency} ${status.balance.amount}` : status.balance_error ? <span className="text-danger">{status.balance_error}</span> : '–'}</dd></div>
+            <div><dt className="text-xs text-muted">Last 48 hours</dt><dd className="tabular-nums">{status.last_48h.sent} sent · <span className="text-forest-700">{status.last_48h.delivered} delivered</span> · <span className={status.last_48h.failed ? 'text-danger' : ''}>{status.last_48h.failed} not delivered</span> · {status.last_48h.pending} pending</dd></div>
+          </dl>
+          {status.provider !== 'none' ? (
+            <div className="mt-4 flex flex-wrap items-end gap-2">
+              <label className="text-sm font-semibold">Send a test text to a staff phone
+                <input value={to} onChange={(e) => setTo(e.target.value)} inputMode="tel" placeholder="0771 234 567" className="mt-1 block h-10 w-48 rounded-lg border border-line-strong bg-canvas px-3 font-normal" />
+              </label>
+              <SmallBtn disabled={busy || to.trim().length < 9} onClick={() => void test()}>{busy ? 'Sending…' : 'Send test'}</SmallBtn>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+      {result ? <p className="mt-3 text-sm text-forest-700">{result}</p> : null}
+      {error ? <div className="mt-3"><Alert tone="danger" title={error} /></div> : null}
+    </Panel>
   );
 }
 

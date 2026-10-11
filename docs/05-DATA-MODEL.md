@@ -689,6 +689,9 @@ CREATE TABLE portfolio_snapshots (          -- daily pre-aggregates for dashboar
 -- frozen by the loan guard. journal_entries.entry_type adds OPENING_BALANCE (one per migrated loan, keyed
 -- migration:<legacy_number>, against equity account MIGRATION_OPENING). consents.channel adds legacy_import.
 
+-- S13 (migration 0014): notifications.provider ('console'|'esms'), provider_ref (the provider's message id),
+-- delivery_status (queued|submitted|delivered|failed|unknown, only on sent rows), delivery_checked_at.
+
 CREATE TABLE api_clients (                  -- M2
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL,

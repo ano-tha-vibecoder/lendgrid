@@ -7,6 +7,7 @@ import { DATABASE, DB, type Database } from './database.js';
 import { MemoryRateLimiter, RateLimiter, RedisRateLimiter } from './rate-limiter.js';
 import { REDIS } from './redis.js';
 import { ConsoleSmsSender, SMS_SENDER, UnavailableSmsSender } from './sms.js';
+import { EsmsSmsSender } from './sms-esms.js';
 import { PAYOUT_PROVIDER, SimulatedPayoutProvider, UnavailablePayoutProvider } from './payout-provider.js';
 import { HttpStatementExtractor, STATEMENT_EXTRACTOR, UnconfiguredExtractor } from './statement-extractor.js';
 import { LocalDiskStorage, OBJECT_STORAGE, S3Storage, type ObjectStorage } from './storage.js';
@@ -32,7 +33,10 @@ function storageFor(config: AppConfig, crypto: CryptoService): ObjectStorage {
 export class CoreModule {
   static forRoot(config: AppConfig, database: Database, redis: Redis | null): DynamicModule {
     const crypto = new CryptoService(config.DATA_ENCRYPTION_KEY);
-    const sms = (config.SMS_PROVIDER ?? (config.NODE_ENV === 'production' ? 'none' : 'console')) === 'console' ? new ConsoleSmsSender() : new UnavailableSmsSender();
+    const provider = config.SMS_PROVIDER ?? (config.NODE_ENV === 'production' ? 'none' : 'console');
+    const sms = provider === 'console' ? new ConsoleSmsSender()
+      : provider === 'esms' ? new EsmsSmsSender({ apiKey: config.ESMS_API_KEY!, senderId: config.ESMS_SENDER_ID, baseUrl: config.ESMS_BASE_URL })
+      : new UnavailableSmsSender();
     return {
       module: CoreModule,
       providers: [

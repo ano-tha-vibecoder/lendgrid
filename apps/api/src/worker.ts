@@ -62,6 +62,7 @@ const worker = new Worker(
           await notifications.dispatch(tenantId);
         } else if (job.name === 'dispatch') {
           await notifications.dispatch(tenantId);
+          await notifications.refreshDelivery(tenantId);
         }
       } catch (err) {
         // One tenant's failure must not stop the others; the next run picks it up (jobs are idempotent).

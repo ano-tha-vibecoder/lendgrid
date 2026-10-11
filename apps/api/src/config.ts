@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+/** docker compose passes `${X:-}` as an empty string: treat that as not set. */
+const blankAsUnset = <T extends z.ZodTypeAny>(schema: T) => z.preprocess((v) => (v === '' ? undefined : v), schema);
+
 const Env = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
@@ -37,8 +40,14 @@ const Env = z.object({
   /** clamd host for upload scanning. Required in production. */
   CLAMAV_HOST: z.string().optional(),
   CLAMAV_PORT: z.coerce.number().int().positive().default(3310),
-  /** `console` logs messages (dev). No real provider yet: production uses `none`, which refuses to send. */
-  SMS_PROVIDER: z.enum(['console', 'none']).optional(),
+  /** `console` logs messages (dev); `esms` sends through eSMS Africa; `none` refuses to send (production default). */
+  SMS_PROVIDER: blankAsUnset(z.enum(['console', 'none', 'esms']).optional()),
+  /** eSMS Africa API key (esms_live_… or esms_test_…). A secret: environment or secrets manager only, never the repo. */
+  ESMS_API_KEY: blankAsUnset(z.string().regex(/^esms_(live|test)_[\w-]+$/, 'ESMS_API_KEY must look like esms_live_… or esms_test_…').optional()),
+  /** Sender id approved by eSMS Africa (what borrowers see). Unset: the route's default sender. */
+  ESMS_SENDER_ID: blankAsUnset(z.string().regex(/^[A-Za-z0-9 ]{1,11}$/, 'ESMS_SENDER_ID: up to 11 letters, digits or spaces').optional()),
+  /** Override for tests; defaults to https://sms.esmsafrica.io/api. */
+  ESMS_BASE_URL: blankAsUnset(z.url().optional()),
   // Statement extraction service (services/scoring). Unset: statement analysis returns 503; everything else works.
   // Wallet payouts. simulator: deterministic sandbox (dev/demo only); none: cash and bank only.
   PAYOUT_PROVIDER: z.enum(['simulator', 'none']).optional(),
@@ -68,12 +77,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       config.FILE_STORAGE !== 's3' && 'FILE_STORAGE: must be s3 in production (local disk is not durable or shared)',
       !config.CLAMAV_HOST && 'CLAMAV_HOST: required in production (uploads must be virus-scanned)',
       config.SMS_PROVIDER === 'console' && 'SMS_PROVIDER: console would log OTP codes; not allowed in production',
+      config.SMS_PROVIDER === 'esms' && config.ESMS_API_KEY?.startsWith('esms_test_') && 'ESMS_API_KEY: a test key delivers nothing; use the live key in production',
+      config.ESMS_BASE_URL && config.ESMS_BASE_URL !== 'https://sms.esmsafrica.io/api' && 'ESMS_BASE_URL: only the eSMS Africa API in production',
       config.PAYOUT_PROVIDER === 'simulator' && 'PAYOUT_PROVIDER: the simulator moves no money; not allowed in production',
       !config.PUBLIC_API_URL.startsWith('https://') && 'PUBLIC_API_URL: must use https:// in production (payment gateways post to it)',
     ].filter(Boolean);
     if (problems.length) throw new Error(`Invalid configuration:\n${problems.map((p) => `  ${p}`).join('\n')}`);
   }
   if (config.FILE_STORAGE === 's3' && !config.S3_BUCKET) throw new Error('Invalid configuration:\n  S3_BUCKET: required when FILE_STORAGE=s3');
+  if (config.SMS_PROVIDER === 'esms' && !config.ESMS_API_KEY) throw new Error('Invalid configuration:\n  ESMS_API_KEY: required when SMS_PROVIDER=esms');
   if (config.SCORING_URL && !config.SCORING_TOKEN) throw new Error('Invalid configuration:\n  SCORING_TOKEN: required when SCORING_URL is set');
   return {
     ...config, cookieSecure: production, logFormat: config.LOG_FORMAT ?? (production ? 'json' : 'pretty'),
