@@ -12,4 +12,7 @@ paths = [
   # Made-up eSMS Africa keys (esms_test_…) for a fake fetch and a fake local server; no real provider is contacted.
   '''apps/api/src/common/sms-esms\.spec\.ts''',
   '''apps/api/test/sms-esms\.e2e\.spec\.ts''',
+  # Made-up Africala tokens for the same kind of fakes; the logging spec masks a made-up token.
+  '''apps/api/src/common/sms-africala\.spec\.ts''',
+  '''apps/api/test/sms-africala\.e2e\.spec\.ts''',
 ]

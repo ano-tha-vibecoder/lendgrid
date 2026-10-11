@@ -45,10 +45,12 @@ services:
       S3_ACCESS_KEY_ID: lendgrid
       S3_SECRET_ACCESS_KEY: ${MINIO_PASSWORD:?}
       CLAMAV_HOST: clamav
-      # none until the eSMS Africa key is in .env.production (docs/runbooks/collections.md "SMS provider").
+      # none until an SMS provider (eSMS Africa or Africala) is in .env.production (docs/runbooks/collections.md "SMS provider").
       SMS_PROVIDER: ${SMS_PROVIDER:-none}
       ESMS_API_KEY: ${ESMS_API_KEY:-}
       ESMS_SENDER_ID: ${ESMS_SENDER_ID:-}
+      AFRICALA_API_TOKEN: ${AFRICALA_API_TOKEN:-}
+      AFRICALA_SENDER_ID: ${AFRICALA_SENDER_ID:-}
       SCORING_URL: http://scoring:8000
       SCORING_TOKEN: ${SCORING_TOKEN:?}
     healthcheck:

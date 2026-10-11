@@ -8,6 +8,7 @@ import { MemoryRateLimiter, RateLimiter, RedisRateLimiter } from './rate-limiter
 import { REDIS } from './redis.js';
 import { ConsoleSmsSender, SMS_SENDER, UnavailableSmsSender } from './sms.js';
 import { EsmsSmsSender } from './sms-esms.js';
+import { AfricalaSmsSender } from './sms-africala.js';
 import { PAYOUT_PROVIDER, SimulatedPayoutProvider, UnavailablePayoutProvider } from './payout-provider.js';
 import { HttpStatementExtractor, STATEMENT_EXTRACTOR, UnconfiguredExtractor } from './statement-extractor.js';
 import { LocalDiskStorage, OBJECT_STORAGE, S3Storage, type ObjectStorage } from './storage.js';
@@ -36,6 +37,7 @@ export class CoreModule {
     const provider = config.SMS_PROVIDER ?? (config.NODE_ENV === 'production' ? 'none' : 'console');
     const sms = provider === 'console' ? new ConsoleSmsSender()
       : provider === 'esms' ? new EsmsSmsSender({ apiKey: config.ESMS_API_KEY!, senderId: config.ESMS_SENDER_ID, baseUrl: config.ESMS_BASE_URL })
+      : provider === 'africala' ? new AfricalaSmsSender({ apiToken: config.AFRICALA_API_TOKEN!, senderId: config.AFRICALA_SENDER_ID!, baseUrl: config.AFRICALA_BASE_URL })
       : new UnavailableSmsSender();
     return {
       module: CoreModule,

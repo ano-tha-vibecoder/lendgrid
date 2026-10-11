@@ -66,8 +66,8 @@ export const notifications = pgTable('notifications', {
   sentAt: ts('sent_at'),
   attempts: integer('attempts').notNull().default(0),
   lastError: text('last_error'),
-  /** S13 (migration 0014): the provider that took the message, its message id and the delivery it reports. */
-  provider: text('provider', { enum: ['console', 'esms'] }),
+  /** S13 (migrations 0014, 0015): the provider that took the message, its message id and the delivery it reports. */
+  provider: text('provider', { enum: ['console', 'esms', 'africala'] }),
   providerRef: text('provider_ref'),
   deliveryStatus: text('delivery_status', { enum: ['queued', 'submitted', 'delivered', 'failed', 'unknown'] }),
   deliveryCheckedAt: ts('delivery_checked_at'),

@@ -125,7 +125,7 @@ class CollectionsController {
   @RequirePermission('collection.manage')
   @Get('notifications/sms-provider')
   smsProvider(@CurrentPrincipal() p: Principal): Promise<SmsProviderDto> {
-    return this.notifications.providerStatus(p, this.config.ESMS_SENDER_ID ?? null);
+    return this.notifications.providerStatus(p, (this.config.SMS_PROVIDER === 'africala' ? this.config.AFRICALA_SENDER_ID : this.config.ESMS_SENDER_ID) ?? null);
   }
 
   /** Sends a test text to a staff phone (go-live checklist). */

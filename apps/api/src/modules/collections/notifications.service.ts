@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, lte } from 'drizzle-orm';
 import { newId, notificationSettings, notificationTemplates, notifications, withTenant, type Db, type Language, type SuppressionReason, type Tx } from '@lendgrid/db';
 import {
-  DEFAULT_TEMPLATES, renderTemplate, TEMPLATE_CODES, type DispatchResultDto, type NotificationDto, type NotificationSettingsDto, type SmsProviderDto, type TemplateCode, type TemplateDto,
+  DEFAULT_TEMPLATES, renderTemplate, TEMPLATE_CODES, type DispatchResultDto, type NotificationDto, type NotificationSettingsDto, type SmsProviderDto, type SmsProviderName, type TemplateCode, type TemplateDto,
 } from '@lendgrid/schemas';
 import { AppError } from '../../common/app-error.js';
 import { CryptoService } from '../../common/crypto.service.js';
@@ -205,7 +205,7 @@ export class NotificationsService {
           return final ? ('failed' as const) : ('waiting' as const);
         }
         await tx.update(notifications).set({
-          status: 'sent', sentAt: now, attempts: n.attempts + 1, lastError: null, provider: this.sms.name as 'console' | 'esms',
+          status: 'sent', sentAt: now, attempts: n.attempts + 1, lastError: null, provider: this.sms.name as SmsProviderName,
           providerRef: sent.providerRef?.slice(0, 100) ?? null, deliveryStatus: sent.providerRef ? 'submitted' : null,
         }).where(eq(notifications.id, id));
         return 'sent' as const;
@@ -224,7 +224,7 @@ export class NotificationsService {
     const out = { checked: 0, delivered: 0, failed: 0 };
     const open = await withTenant(this.db, tenantId, (tx) => tx.select({ id: notifications.id, ref: notifications.providerRef }).from(notifications)
       .where(and(eq(notifications.status, 'sent'), inArray(notifications.deliveryStatus, ['queued', 'submitted']), isNotNull(notifications.providerRef),
-        eq(notifications.provider, this.sms.name as 'console' | 'esms'), gte(notifications.sentAt, new Date(now.getTime() - 2 * 86_400_000))))
+        eq(notifications.provider, this.sms.name as SmsProviderName), gte(notifications.sentAt, new Date(now.getTime() - 2 * 86_400_000))))
       .orderBy(asc(notifications.sentAt)).limit(200));
     for (const row of open) {
       let status: SmsDeliveryStatus | null;

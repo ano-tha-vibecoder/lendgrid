@@ -14,6 +14,8 @@ import type { NextFunction, Request, Response } from 'express';
 const PATTERNS: [RegExp, string][] = [
   [/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[jwt]'],
   [/esms_(?:live|test)_[\w-]+/g, '[esms-key]'],
+  // Africala tokens have no prefix: mask the value wherever it appears as a field or query parameter.
+  [/("?apiToken"?\s*[:=]\s*"?)[^"&\s,}]+/gi, '$1[api-token]'],
   [/[0-9a-f]{8}-[0-9a-f-]{27}\.[0-9a-f]{8}-[0-9a-f-]{27}\.[\w-]+/gi, '[refresh-token]'],
   [/[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi, '[email]'],
   [/(?<![\w-])\d{2}[- ]?\d{6,7}[- ]?[a-z][- ]?\d{2}(?![\w-])/gi, '[national-id]'],

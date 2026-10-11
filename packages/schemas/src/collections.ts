@@ -205,9 +205,12 @@ export interface DispatchResultDto {
 export const SmsTestRequest = z.object({ to: ZimMobile });
 export type SmsTestRequest = z.infer<typeof SmsTestRequest>;
 
+/** Providers that send (stored with each message). */
+export type SmsProviderName = 'console' | 'esms' | 'africala';
+
 export interface SmsProviderDto {
-  /** console (development), none (sending refused) or esms (eSMS Africa). */
-  provider: 'console' | 'none' | 'esms';
+  /** console (development), none (sending refused), esms (eSMS Africa) or africala (Africala). */
+  provider: SmsProviderName | 'none';
   sender_id: string | null;
   /** Prepaid balance as the provider reports it (display only). */
   balance: { amount: string; currency: string } | null;

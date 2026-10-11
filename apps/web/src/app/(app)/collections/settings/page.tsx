@@ -105,7 +105,7 @@ export default function CollectionsSettingsPage() {
   );
 }
 
-const PROVIDER = { esms: 'eSMS Africa', console: 'Development (messages are only logged)', none: 'None: text messages are switched off' } as const;
+const PROVIDER = { esms: 'eSMS Africa', africala: 'Africala', console: 'Development (messages are only logged)', none: 'None: text messages are switched off' } as const;
 
 /** The SMS provider in use, its balance, the last two days' delivery, and a test text to a staff phone. */
 function SmsPanel() {
@@ -139,7 +139,7 @@ function SmsPanel() {
           <dl className="grid gap-3 text-sm sm:grid-cols-4">
             <div><dt className="text-xs text-muted">Provider</dt><dd className={`font-semibold ${status.provider === 'none' ? 'text-danger' : ''}`}>{PROVIDER[status.provider]}</dd></div>
             <div><dt className="text-xs text-muted">Sender name</dt><dd className="font-semibold">{status.sender_id ?? (status.provider === 'esms' ? 'Route default' : '–')}</dd></div>
-            <div><dt className="text-xs text-muted">Balance</dt><dd className="font-semibold tabular-nums">{status.balance ? `${status.balance.currency} ${status.balance.amount}` : status.balance_error ? <span className="text-danger">{status.balance_error}</span> : '–'}</dd></div>
+            <div><dt className="text-xs text-muted">Balance</dt><dd className="font-semibold tabular-nums">{status.balance ? `${status.balance.currency} ${status.balance.amount}` : status.balance_error ? <span className="text-danger">{status.balance_error}</span> : status.provider === 'africala' ? 'See the Africala dashboard' : '–'}</dd></div>
             <div><dt className="text-xs text-muted">Last 48 hours</dt><dd className="tabular-nums">{status.last_48h.sent} sent · <span className="text-forest-700">{status.last_48h.delivered} delivered</span> · <span className={status.last_48h.failed ? 'text-danger' : ''}>{status.last_48h.failed} not delivered</span> · {status.last_48h.pending} pending</dd></div>
           </dl>
           {status.provider !== 'none' ? (

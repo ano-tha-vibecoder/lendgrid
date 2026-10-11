@@ -49,9 +49,10 @@ refused (bad number, sender name not approved, bad key) fails at once too. The r
 After each dispatch the worker asks the provider what became of messages sent in the last 48 hours that are not yet
 delivered or failed; the loan page shows "delivered" or "not delivered" next to each sent reminder.
 
-## SMS provider (eSMS Africa)
+## SMS provider (eSMS Africa or Africala)
 
-Messages go through eSMS Africa when `SMS_PROVIDER=esms`. Until then production runs with `none`: phone verification,
+Pick one provider. Messages go through eSMS Africa when `SMS_PROVIDER=esms`, or Africala when `SMS_PROVIDER=africala`
+(below). Until then production runs with `none`: phone verification,
 offers (their acceptance code), pay links by SMS, receipts and reminders are all unavailable.
 
 1. **Account and sender name.** Open the eSMS Africa account, top it up, and apply for a sender name (up to 11
@@ -74,6 +75,23 @@ one is in), then rotate.
 **Local testing:** `SMS_PROVIDER=esms` with an `esms_test_…` key in your own `.env` exercises the real API without
 delivering or billing. The automated tests use a fake eSMS server (`apps/api/test/sms-esms.e2e.spec.ts`) and never
 call eSMS.
+
+### Africala instead of eSMS
+
+Africala (africala.net, Zimbabwe; pay-as-you-go, EcoCash and OneMoney accepted) runs SMSALA's API. Differences:
+
+- **A sender name is required** (`AFRICALA_SENDER_ID`): Africala has no default sender. Ask them which sender you can
+  use while your own name is being approved.
+- **The token** comes from the Africala dashboard (API section). It has no recognisable prefix; it is sent in the
+  request body, never in a URL, and logs mask any `apiToken` value. Same rules: `.env.production` and the secrets
+  manager only. There is no test mode, so every test text is billed.
+- **No balance figure**: Africala's API does not report one, so the panel says to check their dashboard. Watch the
+  credit there; out-of-credit sends are retried for a few rounds, like eSMS.
+- **Configure** `SMS_PROVIDER=africala`, `AFRICALA_API_TOKEN=…`, `AFRICALA_SENDER_ID=…`, restart `api worker`, then
+  **Send test** as in step 4.
+- The API shape comes from Africala's published document (`africala.net/api1.pdf`); confirm with the first test text.
+  Delivery reports are polled (`/Dlr/GetDetails`) like eSMS. The automated tests use a fake server
+  (`apps/api/test/sms-africala.e2e.spec.ts`).
 
 ## Wording
 Platform defaults in `packages/schemas/src/collections.ts` (`DEFAULT_TEMPLATES`, English, Shona, Ndebele). **The
