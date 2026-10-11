@@ -51,6 +51,7 @@ import {
   tenantDirectory,
   tenants,
   userRoles,
+  userTokens,
   users,
   webhookEvents,
 } from './schema/index.js';
@@ -147,6 +148,11 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
         expiresAt: new Date(Date.now() + 30 * 86_400_000),
       });
       await tx.insert(auditLog).values({ tenantId: t.id, actorType: 'system', action: 'tenant.seed', entityType: 'tenant', entityId: t.id });
+      // A used invite link for the officer, so user_tokens has rows for the RLS suite (the hash matches no real secret).
+      await tx.insert(userTokens).values({
+        id: newId(), tenantId: t.id, userId: officerId, purpose: 'invite', tokenHash: createHash('sha256').update(randomBytes(32)).digest('hex'),
+        createdBy: adminId, expiresAt: new Date(Date.now() + 7 * 86_400_000), usedAt: new Date(),
+      });
 
       // One overridden decision with its sign-off, so the decisioning tables have rows for the RLS suite.
       // inputs_enc is a marker, not real ciphertext: replaying a seed run reports INPUTS_UNREADABLE.

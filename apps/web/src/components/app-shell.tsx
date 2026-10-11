@@ -40,6 +40,7 @@ const NAV = [
   { href: '/products', label: 'Products', permission: 'product.read' },
   { href: '/ledger', label: 'Ledger', permission: 'ledger.read' },
   { href: '/devices', label: 'Devices', permission: 'device.manage' },
+  { href: '/users', label: 'Users', permission: 'user.manage' },
 ] as const;
 
 /** Signed-in layout: loads the current user, renders navigation filtered by permission, and provides `useSession`. */
@@ -119,6 +120,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                 );
               })}
             </nav>
+            <Link
+              href="/account"
+              title={`${me.full_name}: your account`}
+              className="shrink-0 rounded-lg px-3 py-2 text-sm font-semibold text-ink-soft transition hover:bg-canvas hover:text-ink"
+            >
+              <span className="hidden md:inline">{me.full_name.split(' ')[0]}</span>
+              <span className="md:hidden">Account</span>
+            </Link>
             <button
               type="button"
               onClick={signOut}
