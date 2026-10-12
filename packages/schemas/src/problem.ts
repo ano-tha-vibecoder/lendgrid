@@ -75,6 +75,11 @@ export const ErrorCodes = {
   LOAN_REPAID: 'LOAN_REPAID',
   SMS_SEND_FAILED: 'SMS_SEND_FAILED',
   IMPORT_CONFLICT: 'IMPORT_CONFLICT',
+  USER_EXISTS: 'USER_EXISTS',
+  LINK_INVALID: 'LINK_INVALID',
+  LAST_ADMIN: 'LAST_ADMIN',
+  SELF_CHANGE: 'SELF_CHANGE',
+  WEAK_PASSWORD: 'WEAK_PASSWORD',
   INTERNAL: 'INTERNAL',
 } as const;
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

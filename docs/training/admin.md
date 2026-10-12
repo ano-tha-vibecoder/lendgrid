@@ -6,8 +6,22 @@ still apply to you. Two-factor authentication is required.
 
 ## Users and roles
 One account per person, never shared. Roles: Loan Officer, Branch Manager, Credit Analyst, Collections, Finance,
-Auditor, Admin. Set approval limits per role. Disable leavers the same day. (User management screens are not built
-yet: GhostGrid creates users for the pilot.)
+Auditor, Admin. Set approval limits per role. Disable leavers the same day.
+
+**Users** (top menu):
+- **Invite user**: name, work email, one or more roles, each for one branch or all. You get a link: send it to the
+  person privately (WhatsApp, in person). It works once, for 7 days, and is shown only once; make a new one any time.
+  They open it, choose a password (12+ characters) and sign in. Admin, Finance and Credit Analyst then set up
+  two-step verification.
+- **Roles**: change what someone can do. It takes effect on their next click.
+- **Reset password**: a reset link (valid 24 hours). When they use it they are signed out everywhere.
+- **Unlock**: after five wrong passwords an account locks for 15 minutes; unlock it early once you know it was them.
+- **Reset two-step**: for a lost or changed phone. They set up a new authenticator at their next sign-in.
+- **Disable**: signs the person out everywhere at once. Their history stays; **Enable** brings the account back.
+
+You can't change your own account (roles, disable, resets): another admin does. And the last active Admin can't be
+disabled or lose the role, so there is always someone who can manage users. Keep at least two admins.
+Everyone changes their own password under their name (top right) → **Change password**.
 
 ## Products
 **Products**: drafts are editable; **Activate** makes a version live and retires the previous one. To change a live

@@ -9,6 +9,8 @@ import { AuthService } from './auth.service.js';
 import { AuthGuard, PermissionGuard } from './guards.js';
 import { IdentityService } from './identity.service.js';
 import { TokenService } from './token.service.js';
+import { UsersController } from './users.controller.js';
+import { UsersService } from './users.service.js';
 
 export { AllowMfaPending, CurrentPrincipal, Public, ReqMeta, RequirePermission } from './decorators.js';
 export { hasPermission, type Principal } from './principal.js';
@@ -18,12 +20,13 @@ export { approvalLimit, type ApprovalAction } from './approval-limits.js';
 
 @Module({
   imports: [TenancyModule, AuditModule],
-  controllers: [AuthController, RolesController, DevicesController],
+  controllers: [AuthController, RolesController, DevicesController, UsersController],
   providers: [
     AuthService,
     IdentityService,
     TokenService,
     DevicesService,
+    UsersService,
     // Order matters: authenticate first, then check permissions.
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },

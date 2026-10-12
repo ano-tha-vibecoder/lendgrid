@@ -36,7 +36,7 @@ migrated and its staff trained. Each step names an owner. Tick it, date it and k
       migration-only version with wider limits is fine; retire it after the import).
 - [ ] Interest method, rate period, fees and allocation order match the partner's contracts. Run `/products/[id]`
       → simulate on three real contracts and compare instalment by instalment before going further.
-- [ ] Branches, users and roles; approval limits per role; every Admin, Finance and Credit Analyst enrolled in TOTP.
+- [ ] Branches, users and roles (Users → Invite user; at least two Admins); approval limits per role; every Admin, Finance and Credit Analyst enrolled in TOTP.
 - [ ] Notification settings: contact hours, caps, sender name; reminder templates reviewed.
 - [ ] Field phones registered (`/devices`) and logged in once on the branch Wi-Fi.
 - [ ] Staff trained per role (docs/training) and have done the practice tasks on staging.

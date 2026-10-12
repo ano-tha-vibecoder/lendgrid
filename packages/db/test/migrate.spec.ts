@@ -11,7 +11,7 @@ describe('runMigrations', () => {
   it('applies each migration once', async () => {
     const pg = new PGlite({ extensions: { citext } });
     const target = pgliteMigrationTarget(pg);
-    expect(await runMigrations(target)).toEqual(['0000_platform.sql', '0001_tenancy_identity.sql', '0002_auth_audit.sql', '0003_decisioning.sql', '0004_products_ledger.sql', '0005_borrowers_kyc.sql', '0006_field_sync.sql', '0007_applications.sql', '0008_statements.sql', '0009_loans.sql', '0010_payments.sql', '0011_collections.sql', '0012_reporting.sql', '0013_loan_imports.sql', '0014_sms_delivery.sql', '0015_sms_africala.sql']);
+    expect(await runMigrations(target)).toEqual(['0000_platform.sql', '0001_tenancy_identity.sql', '0002_auth_audit.sql', '0003_decisioning.sql', '0004_products_ledger.sql', '0005_borrowers_kyc.sql', '0006_field_sync.sql', '0007_applications.sql', '0008_statements.sql', '0009_loans.sql', '0010_payments.sql', '0011_collections.sql', '0012_reporting.sql', '0013_loan_imports.sql', '0014_sms_delivery.sql', '0015_sms_africala.sql', '0016_user_tokens.sql']);
     expect(await runMigrations(target)).toEqual([]);
     await pg.close();
   });

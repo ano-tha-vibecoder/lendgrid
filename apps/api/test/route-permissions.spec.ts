@@ -29,11 +29,16 @@ const PUBLIC = [
   'GET /files/blob/:token', 'PUT /files/blob/:token',
   // Gateway notifications: hash verified, then the stored poll URL is polled (never trusted as sent).
   'POST /webhooks/paynow/:org/:channel',
+  // Invite/reset links: 256-bit single-use secrets stored hashed, expiring, rate-limited per IP; inspect shows only the
+  // invited person's own name and email.
+  'POST /auth/link/inspect', 'POST /auth/link/set-password',
 ];
 
 /** Any signed-in user, by design: their own account, session and device. */
 const ANY_SIGNED_IN = [
   'GET /me', 'POST /auth/mfa/setup', 'POST /auth/mfa/enable',
+  // Changing one's own password needs the current one, is rate-limited, and ends the user's other sessions.
+  'POST /auth/password',
   // The field app registers the phone it runs on (refused if registered to someone else or revoked) and confirms a
   // wipe of its own device (refused for anyone else's).
   'POST /devices/register', 'POST /devices/:id/wipe-confirm',

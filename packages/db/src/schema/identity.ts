@@ -68,6 +68,7 @@ export const users = pgTable(
     lockedUntil: timestamp('locked_until', { withTimezone: true }),
     totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true }),
     totpLastStep: bigint('totp_last_step', { mode: 'number' }),
+    passwordChangedAt: timestamp('password_changed_at', { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -133,6 +134,20 @@ export const sessions = pgTable('sessions', {
   amr: text('amr').array().notNull().default(sql`'{pwd}'`),
   rotatedAt: timestamp('rotated_at', { withTimezone: true }),
   previousRefreshHash: text('previous_refresh_hash'),
+  createdAt: createdAt(),
+});
+
+/** Migration 0016: single-use invite and password-reset links (hash of the secret only). */
+export const userTokens = pgTable('user_tokens', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  userId: uuid('user_id').notNull(),
+  purpose: text('purpose', { enum: ['invite', 'reset'] }).notNull(),
+  tokenHash: text('token_hash').notNull(),
+  createdBy: uuid('created_by'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
   createdAt: createdAt(),
 });
 
