@@ -47,6 +47,8 @@ services:
       CLAMAV_HOST: clamav
       # none until an SMS provider (eSMS Africa or Africala) is in .env.production (docs/runbooks/collections.md "SMS provider").
       SMS_PROVIDER: ${SMS_PROVIDER:-none}
+      # none: cash and bank payouts only; ecopay_batch: EcoCash wallet payouts by EcoPay file (docs/runbooks/payouts.md).
+      PAYOUT_PROVIDER: ${PAYOUT_PROVIDER:-none}
       ESMS_API_KEY: ${ESMS_API_KEY:-}
       ESMS_SENDER_ID: ${ESMS_SENDER_ID:-}
       AFRICALA_API_TOKEN: ${AFRICALA_API_TOKEN:-}

@@ -24,6 +24,11 @@ export type PayoutResult =
 /** Mobile-wallet payouts (B2C). Real EcoCash B2C needs a merchant agreement; see docs/runbooks/payouts.md. */
 export interface PayoutProvider {
   readonly name: string;
+  /**
+   * `instant`: approval sends the payout through `send` at once. `batch`: approved wallet payouts wait for a payout
+   * batch (an EcoPay upload file) and are resolved by importing the provider's results; `send`/`lookup` are not used.
+   */
+  readonly mode: 'instant' | 'batch';
   send(req: PayoutRequest): Promise<PayoutResult>;
   lookup(reference: string): Promise<PayoutResult>;
 }
@@ -35,6 +40,7 @@ export interface PayoutProvider {
  */
 export class SimulatedPayoutProvider implements PayoutProvider {
   readonly name = 'simulator';
+  readonly mode = 'instant' as const;
   private readonly seen = new Map<string, PayoutResult>();
 
   async send(req: PayoutRequest): Promise<PayoutResult> {
@@ -58,6 +64,23 @@ export class SimulatedPayoutProvider implements PayoutProvider {
 /** No wallet payouts configured: cash and bank disbursements still work. */
 export class UnavailablePayoutProvider implements PayoutProvider {
   readonly name = 'none';
+  readonly mode = 'instant' as const;
+  async send(): Promise<PayoutResult> {
+    throw new PayoutUnavailable();
+  }
+  async lookup(): Promise<PayoutResult> {
+    throw new PayoutUnavailable();
+  }
+}
+
+/**
+ * EcoCash wallet payouts through EcoPay bulk payments (EcoCash publishes no B2C API): approved payouts are grouped into
+ * a batch, the batch file is uploaded in the EcoPay portal, and EcoPay's results file is imported back. Nothing is sent
+ * from here; see PayoutBatchesService and docs/runbooks/payouts.md.
+ */
+export class EcoPayBatchProvider implements PayoutProvider {
+  readonly name = 'ecopay_batch';
+  readonly mode = 'batch' as const;
   async send(): Promise<PayoutResult> {
     throw new PayoutUnavailable();
   }

@@ -94,6 +94,24 @@ export const disbursements = pgTable('disbursements', {
   confirmedBy: uuid('confirmed_by'),
   journalEntryId: uuid('journal_entry_id'),
   cancelReason: text('cancel_reason'),
+  /** Migration 0017: the EcoPay payout batch it went out in (wallet payouts in batch mode). */
+  batchId: uuid('batch_id'),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+/** Migration 0017: EcoCash wallet payouts sent as one EcoPay upload file; results imported back. */
+export const payoutBatches = pgTable('payout_batches', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  channel: text('channel', { enum: ['ecocash'] }).notNull(),
+  currency: char('currency', { length: 3 }).notNull(),
+  itemCount: integer('item_count').notNull(),
+  totalMinor: bigint('total_minor', { mode: 'bigint' }).notNull(),
+  status: text('status', { enum: ['open', 'closed'] }).notNull().default('open'),
+  createdBy: uuid('created_by').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  downloadedAt: ts('downloaded_at'),
+  resultsImportedAt: ts('results_imported_at'),
+  closedAt: ts('closed_at'),
 });

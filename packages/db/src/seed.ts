@@ -39,6 +39,7 @@ import {
   paymentCheckouts,
   paymentImports,
   paymentLinks,
+  payoutBatches,
   payments,
   portfolioSnapshots,
   exports as exportsTable,
@@ -152,6 +153,10 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
       await tx.insert(userTokens).values({
         id: newId(), tenantId: t.id, userId: officerId, purpose: 'invite', tokenHash: createHash('sha256').update(randomBytes(32)).digest('hex'),
         createdBy: adminId, expiresAt: new Date(Date.now() + 7 * 86_400_000), usedAt: new Date(),
+      });
+      // An empty, closed EcoPay batch, so payout_batches has rows for the RLS suite.
+      await tx.insert(payoutBatches).values({
+        id: newId(), tenantId: t.id, channel: 'ecocash', currency: 'USD', itemCount: 0, totalMinor: 0n, status: 'closed', createdBy: adminId, closedAt: new Date(),
       });
 
       // One overridden decision with its sign-off, so the decisioning tables have rows for the RLS suite.

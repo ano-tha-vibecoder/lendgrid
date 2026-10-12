@@ -46,6 +46,8 @@ export interface DisbursementDto {
   attempts: number;
   confirmed_at: string | null;
   created_at: string;
+  /** The EcoPay payout batch it went out in (batch mode). */
+  batch_id: string | null;
 }
 
 /** What the borrower is shown and sent before accepting (key facts). */
@@ -121,3 +123,80 @@ export const LoanListQuery = z.object({
   application_id: z.uuid().optional(),
   loan_number: z.string().trim().toUpperCase().max(40).optional(),
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// EcoCash payouts by EcoPay batch file (S15)
+
+export const PayoutBatchCreateRequest = z.object({ currency: z.enum(['USD', 'ZWG']) });
+export type PayoutBatchCreateRequest = z.infer<typeof PayoutBatchCreateRequest>;
+
+/** EcoPay's results report (CSV) for one batch. A dry run (the default) changes nothing. */
+export const PayoutResultsRequest = z.object({
+  csv: z.string().min(1).max(2_000_000),
+  filename: z.string().trim().max(200).optional(),
+  dry_run: z.boolean().default(true),
+});
+export type PayoutResultsRequest = z.infer<typeof PayoutResultsRequest>;
+
+export interface PayoutBatchDto {
+  id: string;
+  channel: 'ecocash';
+  currency: 'USD' | 'ZWG';
+  item_count: number;
+  total: string;
+  status: 'open' | 'closed';
+  created_by: { id: string; name: string | null };
+  created_at: string;
+  downloaded_at: string | null;
+  results_imported_at: string | null;
+  closed_at: string | null;
+  /** Payouts still waiting for a result, and how many confirmed or failed. */
+  counts: { sent: number; confirmed: number; failed: number };
+}
+
+export interface PayoutBatchItemDto {
+  disbursement_id: string;
+  loan_id: string;
+  loan_number: string;
+  /** The reference in the EcoPay file and results (the loan number). */
+  reference: string;
+  amount: string;
+  wallet: string | null; // masked
+  status: DisbursementStatusDto;
+  provider_ref: string | null;
+  last_error: string | null;
+}
+
+export interface PayoutBatchDetailDto extends PayoutBatchDto {
+  items: PayoutBatchItemDto[];
+}
+
+/** Approved wallet payouts not yet in a batch, per currency (what "Create batch" would take). */
+export interface PayoutQueueDto {
+  mode: 'instant' | 'batch';
+  provider: string;
+  waiting: { currency: 'USD' | 'ZWG'; count: number; total: string }[];
+  batches: PayoutBatchDto[];
+}
+
+export type PayoutResultOutcome = 'confirm' | 'fail' | 'unresolved' | 'rejected' | 'already_done';
+
+export interface PayoutResultRowDto {
+  line: number;
+  reference: string;
+  outcome: PayoutResultOutcome;
+  loan_number: string | null;
+  amount: string | null;
+  provider_ref: string | null;
+  /** Why a row was rejected or left unresolved, or the provider's failure reason. */
+  reason: string | null;
+}
+
+export interface PayoutResultsDto {
+  dry_run: boolean;
+  batch: PayoutBatchDto;
+  rows: PayoutResultRowDto[];
+  summary: Record<PayoutResultOutcome, number>;
+  /** Batch payouts that the file does not mention: they stay `sent` until a later file resolves them. */
+  missing: string[];
+}

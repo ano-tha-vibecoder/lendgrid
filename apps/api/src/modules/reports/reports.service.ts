@@ -15,6 +15,10 @@ import { userNames, type Principal } from '../identity/index.js';
 import { LoansService, type PortfolioRow } from '../loans/index.js';
 import { PaymentsService } from '../payments/index.js';
 import { TenancyService } from '../tenancy/index.js';
+import { csvCell } from '../../common/csv.js';
+
+/** Re-exported for existing callers and tests; the implementation lives with the other CSV helpers. */
+export { csvCell };
 
 type Snap = typeof portfolioSnapshots.$inferSelect;
 type Currency = 'USD' | 'ZWG';
@@ -23,12 +27,6 @@ const fmt = (minor: bigint, currency: string) => toDecimalString(money(minor, cu
 export const bps = (part: bigint, whole: bigint) => (whole <= 0n ? 0 : Number((part * 20_000n + whole) / (2n * whole)));
 const firstOfMonth = (d: string) => `${d.slice(0, 8)}01`;
 
-/** A spreadsheet-safe CSV cell: quoted when needed, and never read as a formula (CSV injection). */
-export function csvCell(v: string | number | bigint | null | undefined): string {
-  let s = v === null || v === undefined ? '' : String(v);
-  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
 const csv = (rows: (string | number | bigint | null | undefined)[][]) => `${rows.map((r) => r.map(csvCell).join(',')).join('\r\n')}\r\n`;
 
 interface BookAcc { active: number; outstanding: bigint; arrears: bigint; par1: bigint; par30: bigint; par90: bigint; par1n: number; par30n: number; par90n: number; female: number }
