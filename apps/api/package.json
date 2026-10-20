@@ -24,7 +24,7 @@
     "@lendgrid/schemas": "workspace:*",
     "@lendgrid/scoring": "workspace:*",
     "@nestjs/common": "^11.1.0",
-    "@nestjs/core": "^11.1.0",
+    "@nestjs/core": "^12.1.3",
     "@nestjs/platform-express": "^11.1.0",
     "@node-rs/argon2": "^2.2.2",
     "bullmq": "^6.3.14",
