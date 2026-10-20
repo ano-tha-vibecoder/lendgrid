@@ -16,14 +16,15 @@ updates:
         # 0.x: a minor is a breaking release, so it gets its own PR.
         exclude-patterns: ["@electric-sql/pglite"]
     ignore:
+      # React is shared by apps/web (19.3) and apps/field (19.2, fixed by the Expo SDK) in one lockfile, so any
+      # Dependabot bump moves one app off its version (#46 set react 19.2.8 for web too, next to react-dom 19.3,
+      # and Next refuses to build). Update React by hand: web with react-dom together, field with the Expo SDK.
+      - dependency-name: "react"
+      - dependency-name: "react-dom"
+      - dependency-name: "@types/react"
+      - dependency-name: "@types/react-dom"
       # The Expo SDK fixes these versions for apps/field; move them with `expo install --fix`
       # when upgrading the SDK, not one at a time (react-native 0.87 broke the field app's types).
-      - dependency-name: "react"
-        update-types: [version-update:semver-minor, version-update:semver-major]
-      - dependency-name: "react-dom"
-        update-types: [version-update:semver-minor, version-update:semver-major]
-      - dependency-name: "@types/react"
-        update-types: [version-update:semver-minor, version-update:semver-major]
       - dependency-name: "react-native"
         update-types: [version-update:semver-minor, version-update:semver-major]
       - dependency-name: "react-native-*"
