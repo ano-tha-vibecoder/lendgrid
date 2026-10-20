@@ -8,8 +8,33 @@ updates:
     cooldown: { default-days: 7 }
     open-pull-requests-limit: 5
     groups:
+      # Nest packages must move together: a lone @nestjs/core or platform-express major breaks app start.
+      nestjs:
+        patterns: ["@nestjs/*"]
       minor-and-patch:
         update-types: [minor, patch]
+        # 0.x: a minor is a breaking release, so it gets its own PR.
+        exclude-patterns: ["@electric-sql/pglite"]
+    ignore:
+      # The Expo SDK fixes these versions for apps/field; move them with `expo install --fix`
+      # when upgrading the SDK, not one at a time (react-native 0.87 broke the field app's types).
+      - dependency-name: "react"
+        update-types: [version-update:semver-minor, version-update:semver-major]
+      - dependency-name: "react-dom"
+        update-types: [version-update:semver-minor, version-update:semver-major]
+      - dependency-name: "@types/react"
+        update-types: [version-update:semver-minor, version-update:semver-major]
+      - dependency-name: "react-native"
+        update-types: [version-update:semver-minor, version-update:semver-major]
+      - dependency-name: "react-native-*"
+        update-types: [version-update:semver-minor, version-update:semver-major]
+      - dependency-name: "expo"
+        update-types: [version-update:semver-minor, version-update:semver-major]
+      - dependency-name: "expo-*"
+        update-types: [version-update:semver-minor, version-update:semver-major]
+      # Types follow the runtime (Node 22 in CI and the images); bump with the runtime.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
@@ -18,3 +43,10 @@ updates:
     directory: /infra/docker
     schedule: { interval: monthly }
     cooldown: { default-days: 7 }
+    ignore:
+      # Runtime upgrades (Node 22 -> 24/26, Python 3.12 -> 3.13+) are done on purpose, with CI's
+      # node-version and @types/node in the same PR; Dependabot keeps the patch releases current.
+      - dependency-name: "node"
+        update-types: [version-update:semver-major]
+      - dependency-name: "python"
+        update-types: [version-update:semver-major, version-update:semver-minor]

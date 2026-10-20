@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # API image; also runs migrations: `node node_modules/@lendgrid/db/dist/cli/migrate.js`.
 # Build from the repo root: docker build -f infra/docker/api.Dockerfile -t lendgrid-api .
-FROM node:22.12-alpine AS build
+FROM node:22.23-alpine AS build
 RUN npm install -g pnpm@9.15.9
 WORKDIR /repo
 COPY . .
@@ -11,7 +11,7 @@ RUN pnpm turbo run build --filter=@lendgrid/api...
 # Production dependencies plus the built workspace packages (their `files` fields decide what ships).
 RUN pnpm --filter @lendgrid/api deploy --prod /out
 
-FROM node:22.12-alpine
+FROM node:22.23-alpine
 ENV NODE_ENV=production PORT=4000
 WORKDIR /app
 COPY --from=build --chown=node:node /out ./
