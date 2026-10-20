@@ -13,7 +13,7 @@
     "@lendgrid/schemas": "workspace:*",
     "next": "15.5.27",
     "qrcode.react": "^4.2.0",
-    "react": "^19.1.0",
+    "react": "^19.2.8",
     "react-dom": "^19.1.0",
     "react-iconly": "^2.2.10"
   },
