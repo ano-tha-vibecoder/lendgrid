@@ -41,7 +41,7 @@
   "devDependencies": {
     "@lendgrid/config": "workspace:*",
     "@lendgrid/sync-client": "workspace:*",
-    "@nestjs/cli": "^11.0.0",
+    "@nestjs/cli": "^12.0.8",
     "@nestjs/testing": "^11.1.0",
     "@swc/core": "^1.16.18",
     "@types/cookie-parser": "^1.4.8",
