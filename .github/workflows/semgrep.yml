@@ -1,0 +1,35 @@
+name: semgrep
+# Semgrep SAST over the TypeScript apps/packages and the Python scoring service (CLAUDE.md item 17).
+# ERROR-severity findings fail the job; WARNING/INFO are reported only. Accepted findings are suppressed inline with
+# `// nosemgrep: <rule-id>` plus a reason, and recorded in docs/security/review-2026-10.md. Paths skipped: .semgrepignore.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: semgrep-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:1.180.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Semgrep (fail on ERROR)
+        run: >
+          semgrep scan --metrics=off --error --severity ERROR
+          --config p/default --config p/typescript --config p/nodejs --config p/python
+      - name: Semgrep (all severities, report only)
+        if: always()
+        run: >
+          semgrep scan --metrics=off
+          --config p/default --config p/typescript --config p/nodejs --config p/python

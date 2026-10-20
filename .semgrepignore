@@ -1,0 +1,13 @@
+# Paths Semgrep skips (.github/workflows/semgrep.yml). Generated or third-party code only; never skip source to
+# silence a finding: suppress it inline with a reason instead.
+node_modules/
+dist/
+build/
+.next/
+.turbo/
+coverage/
+**/.expo/
+**/android/
+**/ios/
+*.min.js
+pnpm-lock.yaml

@@ -12,6 +12,7 @@ describe('redact (no PII in logs)', () => {
     ['eSMS API key', 'sms provider rejected key esms_live_s3cr3tKeyAbC9', '[esms-key]'],
     ['Africala token in JSON', 'body {"apiToken":"notARealToken99","x":1}', '[api-token]'],
     ['Africala token in a URL', 'GET /sender/List?apiToken=fakeTokenForTests&x=1', '[api-token]'],
+    // nosemgrep: generic.secrets.security.detected-jwt-token.detected-jwt-token -- fake token ({"sub":"x"}, signature "signature") testing redaction
     ['jwt', 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl', '[jwt]'],
     [
       'refresh token',

@@ -56,7 +56,9 @@ export class CryptoService {
   decrypt(payload: Uint8Array, aad: string): Buffer {
     const buf = Buffer.from(payload);
     if (buf[0] !== VERSION) throw new Error('Unsupported ciphertext version');
-    const decipher = createDecipheriv('aes-256-gcm', this.key, buf.subarray(1, 13));
+    // Pin the tag length: without it Node accepts a truncated tag (4+ bytes) from a cut-short payload, which makes
+    // forgery far cheaper. A 16-byte tag is all encrypt() ever writes.
+    const decipher = createDecipheriv('aes-256-gcm', this.key, buf.subarray(1, 13), { authTagLength: 16 });
     decipher.setAAD(Buffer.from(aad, 'utf8'));
     decipher.setAuthTag(buf.subarray(13, 29));
     return Buffer.concat([decipher.update(buf.subarray(29)), decipher.final()]);
