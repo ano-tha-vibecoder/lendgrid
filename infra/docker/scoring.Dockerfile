@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Statement extraction service (services/scoring). Stateless: no database, no outbound calls.
 # Build from the repo root: docker build -f infra/docker/scoring.Dockerfile -t lendgrid-scoring .
-FROM python:3.12-slim AS build
+FROM python:3.14-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.12 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
@@ -10,7 +10,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-ins
 COPY services/scoring/src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
 
-FROM python:3.12-slim
+FROM python:3.14-slim
 RUN useradd --system --uid 10001 scoring
 WORKDIR /app
 COPY --from=build --chown=scoring /app /app
