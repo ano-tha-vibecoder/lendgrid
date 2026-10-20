@@ -1,8 +1,11 @@
 version: 2
+# cooldown: Dependabot waits this long after a release before proposing it, so a hijacked
+# version is usually caught and pulled first. Matches pnpm's minimumReleaseAge (pnpm-workspace.yaml).
 updates:
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     open-pull-requests-limit: 5
     groups:
       minor-and-patch:
@@ -10,6 +13,8 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
   - package-ecosystem: docker
     directory: /infra/docker
     schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
