@@ -154,7 +154,7 @@ jobs:
           cp infra/docker/.env.production.example /tmp/prod.env
           sed -i 's/=$/=placeholder/' /tmp/prod.env
           docker compose -f infra/docker/docker-compose.prod.yml --env-file /tmp/prod.env config --quiet
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         if: github.event_name == 'push'
         with:
           registry: ghcr.io
