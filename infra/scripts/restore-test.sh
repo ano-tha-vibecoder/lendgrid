@@ -15,7 +15,9 @@ cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 docker run -d --name "$name" -e POSTGRES_PASSWORD=restore -e POSTGRES_USER=lendgrid_owner -e POSTGRES_DB=lendgrid postgres:16 >/dev/null
-until docker exec "$name" pg_isready -U lendgrid_owner -d lendgrid >/dev/null 2>&1; do sleep 1; done
+# Wait over TCP, not the socket: the image's entrypoint first runs a socket-only server to create POSTGRES_DB, and
+# pg_isready on the socket can pass against it before the database exists ("database lendgrid does not exist" in CI).
+until docker exec "$name" pg_isready -h 127.0.0.1 -U lendgrid_owner -d lendgrid >/dev/null 2>&1; do sleep 1; done
 # Migrations grant to lendgrid_app; create it so GRANT statements in the dump apply.
 docker exec "$name" psql -q -U lendgrid_owner -d lendgrid -c "CREATE ROLE lendgrid_app NOLOGIN NOBYPASSRLS"
 
