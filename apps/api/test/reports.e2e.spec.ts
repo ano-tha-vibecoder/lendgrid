@@ -181,8 +181,17 @@ describe('reporting (harare)', () => {
     }
     const trend = (await request(http).get(`/v1/reports/par?from=${today}&to=${end}`).set(as('manager')).expect(200)).body;
     expect(trend.points).toHaveLength(76);
-    expect(trend.points[0].par30_bps).toBe(0);
-    expect(trend.points.at(-1).par30_bps).toBeGreaterThan(0);
+    // Day one: the five new loans are all current, so the only loan that can be in PAR30 is the seed's migrated loan,
+    // which nobody pays during the test. Its unpaid 15 Sept 2026 instalment makes it 31+ days late from 16 Oct 2026, so
+    // pin day one to that loan's own aging, not to the calendar (asserting 0 here broke on 16 Oct 2026).
+    const seedId = (await request(http).get('/v1/loans?loan_number=HRE-2026-SEED01').set(as('manager')).expect(200)).body.data[0].id;
+    const seed = (await request(http).get(`/v1/loans/${seedId}`).set(as('manager')).expect(200)).body;
+    const seedDaysLateOnDayOne = seed.days_past_due - (trend.points.length - 1);
+    const dayOne = (await request(http).get(`/v1/reports/portfolio?group_by=none&currency=USD&as_of=${today}`).set(as('manager')).expect(200)).body;
+    expect(dayOne.as_of).toBe(today);
+    expect(cents(dayOne.total.par30.amount)).toBe(seedDaysLateOnDayOne > 30 ? cents(seed.principal_outstanding) : 0);
+    expect(trend.points[0].par30_bps).toBe(dayOne.total.par30.ratio_bps);
+    expect(trend.points.at(-1).par30_bps).toBeGreaterThan(trend.points[0].par30_bps);
     const officers = (await request(http).get(`/v1/reports/officers?from=${today}&to=${end}`).set(as('manager')).expect(200)).body;
     const demo = officers.rows.find((r: { officer: { name: string } }) => r.officer.name === 'Demo Officer');
     expect(demo.flows.disbursed_count).toBe(5);
