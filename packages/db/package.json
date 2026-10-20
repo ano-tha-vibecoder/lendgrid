@@ -4,9 +4,15 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   },
-  "files": ["dist", "migrations"],
+  "files": [
+    "dist",
+    "migrations"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
@@ -16,13 +22,13 @@
     "seed": "tsc -p tsconfig.build.json && node dist/cli/seed.js"
   },
   "dependencies": {
-    "drizzle-orm": "^0.45.2",
+    "@node-rs/argon2": "^2.2.2",
+    "drizzle-orm": "^0.45.4",
     "postgres": "^3.4.0",
-    "uuidv7": "^1.0.2",
-    "@node-rs/argon2": "^2.0.2"
+    "uuidv7": "^1.0.2"
   },
   "devDependencies": {
-    "@lendgrid/config": "workspace:*",
-    "@electric-sql/pglite": "^0.3.0"
+    "@electric-sql/pglite": "^0.3.0",
+    "@lendgrid/config": "workspace:*"
   }
 }
