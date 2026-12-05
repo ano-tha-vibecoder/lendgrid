@@ -18,10 +18,10 @@
     "react-iconly": "^2.2.10"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.1.0",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
-    "tailwindcss": "^4.1.0",
+    "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3"
   }
 }
