@@ -42,6 +42,7 @@ const NAV = [
   { href: '/ledger', label: 'Ledger', permission: 'ledger.read' },
   { href: '/devices', label: 'Devices', permission: 'device.manage' },
   { href: '/users', label: 'Users', permission: 'user.manage' },
+  { href: '/privacy', label: 'Privacy', permission: 'privacy.manage' },
 ] as const;
 
 /** Signed-in layout: loads the current user, renders navigation filtered by permission, and provides `useSession`. */

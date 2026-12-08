@@ -17,7 +17,7 @@ export interface Principal {
 }
 
 /** TOTP is mandatory for these system roles. */
-export const MFA_REQUIRED_ROLES = new Set(['Admin', 'Finance', 'Credit Analyst']);
+export const MFA_REQUIRED_ROLES = new Set(['Admin', 'Finance', 'Credit Analyst', 'Data Protection Officer']);
 
 export function hasPermission(principal: Pick<Principal, 'permissions'>, permission: string): boolean {
   return principal.permissions.includes('*') || principal.permissions.includes(permission);

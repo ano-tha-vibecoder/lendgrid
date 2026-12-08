@@ -70,6 +70,7 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 19. [done] User management (S14): migration `0016_user_tokens.sql` (single-use hashed invite/reset links, users.password_changed_at), `UsersService`/`UsersController` in identity (`GET/POST /users`, `PUT /users/:id/roles`, `POST /users/:id/{disable,enable,unlock,link,mfa-reset}`, public `POST /auth/link/{inspect,set-password}`, `POST /auth/password`), web `/users`, `/account`, public `/set-password`.
 20. [done] EcoCash payouts by EcoPay batch file (S15): EcoCash has no public B2C API, so `PAYOUT_PROVIDER=ecopay_batch` (`EcoPayBatchProvider`, `mode: 'batch'`) leaves approved wallet payouts `approved`; migration `0017_payout_batches.sql` (payout_batches, disbursements.batch_id with a never-leaves-its-batch guard), `PayoutBatchesService` in loans (`GET/POST /payout-batches`, `GET /payout-batches/:id`, `POST /payout-batches/:id/file` (PII-logged), `POST /payout-batches/:id/results` dry run by default), `LoansService.confirmBatchedPayout`, web `/payouts`. The EcoPay upload template is assumed (`Reference,Mobile Number,Amount,Currency,Narration`) until a partner's real one is seen.
 21. [done] Fraud checks, Phase 1 (S16): `apps/api/src/modules/applications/fraud-rules.ts` (pure rules, `FRAUD_RULES_VERSION`, unit + property tests), migration `0018_fraud_checks.sql` (append-only `fraud_checks`, `fraud_reviews` with a maker≠checker trigger), checks at submit and verification complete plus `POST /applications/:id/fraud-checks`, review `POST /applications/:id/fraud-review` (`fraud.review` for Branch Manager and Credit Analyst), queue `GET /applications?fraud=pending`, confirmed fraud refuses approval (`FRAUD_CONFIRMED`), web fraud panel and "Fraud review" tab, rule report `GET /applications/fraud-report` + web `/applications/fraud-report`. See `docs/09-FRAUD-CHECKS.md`. Thresholds are uncalibrated; no cross-lender sharing (needs legal advice).
+22. [done] Data protection operations (S17): migration `0019_privacy.sql` (privacy_settings, data_subject_requests, breach_incidents; closed records immutable and erasure never completable by trigger), `apps/api/src/modules/privacy` (`/privacy/settings`, `/privacy/requests` with due dates and an audited full-PII access export, `/privacy/breaches` with POTRAZ/people deadline warnings, `/privacy/ropa` generated record of processing), role **Data Protection Officer** (`privacy.manage`, MFA required), web `/privacy`. See `docs/10-DATA-PROTECTION.md`. Erasure and retention not built: they need a retention schedule from counsel.
 
 ## Fraud check conventions
 - Rules are pure (`evaluateFraud`) and read only `FraudFacts`. Facts are computed in `ApplicationsService.runFraudCheckIn` inside the caller's transaction (borrower signals via `BorrowersService.fraudSignalsIn(tx, …)`, never the borrowers table). Change a rule or threshold → bump `FRAUD_RULES_VERSION`.
@@ -77,6 +78,13 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 - Rules flag for review; they never decline. Only a reviewer's `confirmed` blocks approval, and it is sticky per application.
 - A re-run that fires the same rules (same version) stores nothing, so an existing review stays valid.
 - Role permissions changed in S16 (`fraud.review` for Branch Manager and Credit Analyst): delete `.data/pglite` to pick them up.
+
+## Privacy conventions
+- The privacy module reads borrower data only through other modules' public services (`BorrowersService.get(…, reveal=true)` logs the PII read). It owns only its three tables.
+- Deadlines (request response days, breach hours) are tenant settings, never constants: they are unconfirmed legal values.
+- Free-text fields in requests and incidents must not hold ID or phone numbers; the UI says so.
+- Do not build erasure without a retention schedule per tenant; erasure must anonymise in place (keep ids for the ledger), delete stored files, and be maker ≠ checker.
+- Role permissions changed in S17 (new role Data Protection Officer): delete `.data/pglite` to pick it up.
 
 ## Scoring conventions
 - `packages/scoring` and `LendGrid-demo/src/lib/{scorecard,scoring,statement,counterfactual}.ts` must stay identical in behaviour. Change both, and keep both parity tests green.

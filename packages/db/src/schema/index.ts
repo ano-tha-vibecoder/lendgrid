@@ -12,3 +12,4 @@ export * from './payments.js';
 export * from './collections.js';
 export * from './reporting.js';
 export * from './imports.js';
+export * from './privacy.js';

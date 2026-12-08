@@ -6,7 +6,7 @@ still apply to you. Two-factor authentication is required.
 
 ## Users and roles
 One account per person, never shared. Roles: Loan Officer, Branch Manager, Credit Analyst, Collections, Finance,
-Auditor, Admin. Set approval limits per role. Disable leavers the same day.
+Auditor, Data Protection Officer, Admin. Set approval limits per role. Disable leavers the same day.
 
 **Users** (top menu):
 - **Invite user**: name, work email, one or more roles, each for one branch or all. You get a link: send it to the
@@ -22,6 +22,9 @@ Auditor, Admin. Set approval limits per role. Disable leavers the same day.
 You can't change your own account (roles, disable, resets): another admin does. And the last active Admin can't be
 disabled or lose the role, so there is always someone who can manage users. Keep at least two admins.
 Everyone changes their own password under their name (top right) → **Change password**.
+
+## Data protection
+Give the DPO the **Data Protection Officer** role (two-factor sign-in required), and name them under **Privacy → Settings**. Record the POTRAZ licence reference and expiry date there too, so the record of processing can warn before it lapses. The DPO logs borrower requests and breaches under **Privacy**. See `docs/10-DATA-PROTECTION.md`.
 
 ## Products
 **Products**: drafts are editable; **Activate** makes a version live and retires the previous one. To change a live
