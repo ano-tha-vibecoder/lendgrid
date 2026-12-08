@@ -97,6 +97,8 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 - `/v1/health` is liveness (no dependencies); `/v1/health/ready` checks Postgres and Redis.
 - Web CSP is per-request with a nonce (`apps/web/src/middleware.ts`), so pages render dynamically. Never add inline `<script>` without the nonce; third-party script origins must be added to the policy deliberately.
 - Workspace packages the API imports need `"files": ["dist"]` (or more) in package.json, or `pnpm deploy` leaves them out of the image.
+- `.pnpmfile.cjs` drops drizzle-orm's optional mobile SQLite peers so the field app's Expo never leaks into server bundles (security review F10). After dependency changes, check `pnpm --filter @lendgrid/api deploy --prod` contains no `expo`/`react-native` packages.
+- Audit exceptions live in `docs/security/audit-exceptions.md` with a reason and review date; remove an entry as soon as it no longer matches.
 
 ## Products and ledger conventions
 - Post journal entries only through `LedgerService.post(tx, …)` from the module that owns the state change, in the same transaction. Account codes come from `CHART_OF_ACCOUNTS` (`packages/db/src/chart-of-accounts.ts`); add codes there, never ad hoc.
