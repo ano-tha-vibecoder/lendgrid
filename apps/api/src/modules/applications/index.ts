@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import {
-  ApplicationCreateRequest, ApplicationDecisionRequest, ApplicationListQuery, ApplicationPatchRequest, ApplicationSignoffRequest, DocumentReviewRequest,
+  ApplicationCreateRequest, ApplicationDecisionRequest, ApplicationListQuery, ApplicationPatchRequest, ApplicationSignoffRequest, DocumentReviewRequest, FraudReviewRequest,
   type ApplicationDto, type ApplicationSummaryDto,
 } from '@lendgrid/schemas';
 import { ZodPipe } from '../../common/zod.pipe.js';
@@ -108,6 +108,22 @@ class ApplicationsController {
   @HttpCode(200)
   signoff(@CurrentPrincipal() p: Principal, @Param('id', uuid()) id: Id, @Body(new ZodPipe(ApplicationSignoffRequest)) body: ApplicationSignoffRequest, @ReqMeta() meta: RequestMeta) {
     return this.apps.signoff(p, id, body, meta);
+  }
+
+  /** Re-runs the fraud rules (docs/09-FRAUD-CHECKS.md); a check with the same flags keeps its review. */
+  @RequirePermission('application.verify')
+  @Post(':id/fraud-checks')
+  @HttpCode(200)
+  rerunFraudCheck(@CurrentPrincipal() p: Principal, @Param('id', uuid()) id: Id, @ReqMeta() meta: RequestMeta) {
+    return this.apps.rerunFraudCheck(p, id, meta);
+  }
+
+  /** Clears or confirms the latest flagged fraud check; never the capturing officer. */
+  @RequirePermission('fraud.review')
+  @Post(':id/fraud-review')
+  @HttpCode(200)
+  reviewFraud(@CurrentPrincipal() p: Principal, @Param('id', uuid()) id: Id, @Body(new ZodPipe(FraudReviewRequest)) body: FraudReviewRequest, @ReqMeta() meta: RequestMeta) {
+    return this.apps.reviewFraud(p, id, body, meta);
   }
 
   @RequirePermission('application.write')

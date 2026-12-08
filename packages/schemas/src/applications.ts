@@ -75,9 +75,30 @@ export const ApplicationListQuery = z.object({
   borrower_id: z.uuid().optional(),
   /** Review queue: oldest state change first (SLA order). Default: newest first. */
   sort: z.enum(['sla', 'recent']).default('recent'),
+  /** Fraud review queue: applications whose latest fraud check is flagged and not yet reviewed. */
+  fraud: z.enum(['pending']).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 export type ApplicationListQuery = z.infer<typeof ApplicationListQuery>;
+
+/** A reviewer's decision on the latest flagged fraud check (docs/09-FRAUD-CHECKS.md). */
+export const FraudReviewRequest = z.object({
+  outcome: z.enum(['cleared', 'confirmed']),
+  note: z.string().trim().min(10, 'Say what you checked (at least 10 characters)').max(1000),
+});
+export type FraudReviewRequest = z.infer<typeof FraudReviewRequest>;
+
+/** not_checked: never checked (drafts); pending_review: flagged and waiting for a reviewer. */
+export type FraudStatus = 'not_checked' | 'clear' | 'pending_review' | 'cleared' | 'confirmed';
+
+export interface FraudCheckDto {
+  status: FraudStatus;
+  check_id: string | null;
+  rules_version: string | null;
+  checked_at: string | null;
+  flags: { code: string; severity: 'high' | 'medium'; message: string; related: { borrower_ids: string[]; application_ids: string[] } }[];
+  review: { outcome: 'cleared' | 'confirmed'; note: string; reviewed_by: string | null; reviewed_at: string } | null;
+}
 
 export interface ReplayDto {
   score_run_id: string;
@@ -109,6 +130,7 @@ export interface ApplicationSummaryDto {
   officer: { id: string; name: string };
   state_changed_at: string;
   created_at: string;
+  fraud_status: FraudStatus;
 }
 
 export interface ApplicationDto extends ApplicationSummaryDto {
@@ -149,6 +171,8 @@ export interface ApplicationDto extends ApplicationSummaryDto {
     is_override: boolean;
     needs_signoff: boolean;
   } | null;
+  /** Latest fraud check and its review. */
+  fraud: FraudCheckDto;
   /** Things that must happen before the next step, in plain words (empty when ready). */
   blockers: string[];
 }

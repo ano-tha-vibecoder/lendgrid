@@ -10,6 +10,9 @@ supervise collections and manage your officers' devices. Read the loan officer g
 3. Decide: approve (up to your approval limit and the affordable cap), decline with a reason from the list, or refer.
    Approving above the cap or against a decline needs a second person's sign-off; the system routes it.
 
+## Fraud flags
+Applications can be flagged at submit (shared phone, a second open application, a location cluster, earlier confirmed fraud). Open the **Fraud review** tab under Applications. Check each flag: call the borrower, look at the linked borrowers and applications. Then **Clear flags** or **Confirm fraud**, with a note saying what you checked. You cannot review an application you captured. Confirmed fraud cannot be approved, so decline it with "suspected fraud". See `docs/09-FRAUD-CHECKS.md`.
+
 ## Payouts
 On an accepted offer: **Request payout** (cash, bank or EcoCash). A different person approves it. Cash payouts are
 confirmed with the receipt reference; wallet payouts confirm themselves. If a wallet payout shows *unknown*, press

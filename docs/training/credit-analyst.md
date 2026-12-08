@@ -15,6 +15,9 @@ On an application after **Complete and score**:
 With the borrower's statement-analysis consent, upload an EcoCash or bank statement PDF on the borrower page. Check the
 tamper flags before relying on it. Only derived figures are shown; transaction rows are never displayed.
 
+## Fraud flags
+Verification cannot complete while fraud flags are waiting for review. You can review them (Applications → **Fraud review**) unless you captured the application. Flags are prompts to investigate, not verdicts. A market location cluster or a family phone is usually innocent. Write down what you checked, because each review becomes data for future rules.
+
 ## Sign-offs
 Approvals that override a decline, or go above the affordable cap, wait as *referred* with the decider's reason. Sign
 off only if the reason stands up. You cannot sign off a decision you made, and your approval limit applies.

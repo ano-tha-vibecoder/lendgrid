@@ -163,6 +163,38 @@ export class BorrowersService implements OnModuleInit {
     });
   }
 
+  /**
+   * Fraud-check signals (applications module), inside the caller's transaction. Ids only, never PII: phone matches use the
+   * blind index, and the location box is about ±`nearbyDegrees` around the borrower's GPS point, captured in the last 30 days.
+   */
+  async fraudSignalsIn(tx: Tx, id: string, nearbyDegrees: number): Promise<{
+    possibleDuplicate: boolean; phoneSharedBorrowerIds: string[]; nearbyBorrowerIds30d: string[] | null;
+  }> {
+    const r = await this.load(tx, id);
+    const phoneSharedBorrowerIds = r.phoneBidx
+      ? (await tx
+          .select({ id: borrowers.id })
+          .from(borrowers)
+          .where(and(eq(borrowers.phoneBidx, Buffer.from(r.phoneBidx)), ne(borrowers.status, 'erased'), ne(borrowers.id, id)))).map((x) => x.id)
+      : [];
+    let nearbyBorrowerIds30d: string[] | null = null;
+    if (r.locationLat !== null && r.locationLng !== null) {
+      const lat = Number(r.locationLat);
+      const lng = Number(r.locationLng);
+      nearbyBorrowerIds30d = (
+        await tx
+          .select({ id: borrowers.id })
+          .from(borrowers)
+          .where(and(
+            ne(borrowers.id, id), ne(borrowers.status, 'erased'), gt(borrowers.createdAt, new Date(Date.now() - 30 * 86_400_000)),
+            sql`${borrowers.locationLat} BETWEEN ${String(lat - nearbyDegrees)}::numeric AND ${String(lat + nearbyDegrees)}::numeric`,
+            sql`${borrowers.locationLng} BETWEEN ${String(lng - nearbyDegrees)}::numeric AND ${String(lng + nearbyDegrees)}::numeric`,
+          ))
+      ).map((x) => x.id);
+    }
+    return { possibleDuplicate: r.riskFlags.includes('possible_duplicate'), phoneSharedBorrowerIds, nearbyBorrowerIds30d };
+  }
+
   /** Where to send the borrower an SMS (offers, OTP): the number and whether it has been verified by OTP. */
   async smsTarget(p: Principal, id: string): Promise<{ phoneE164: string | null; verified: boolean; displayName: string }> {
     return withTenant(this.db, p.tenantId, async (tx) => {

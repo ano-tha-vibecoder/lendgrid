@@ -1,10 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, gt, ne } from 'drizzle-orm';
-import { applicationDocuments, applications, FILE_KINDS, newId, withTenant, type Db, type Tx } from '@lendgrid/db';
+import { and, asc, desc, eq, gt, inArray, ne, sql } from 'drizzle-orm';
+import { applicationDocuments, applications, FILE_KINDS, fraudChecks, fraudReviews, newId, withTenant, type Db, type Tx } from '@lendgrid/db';
 import { money, parse, toDecimalString } from '@lendgrid/money';
 import {
   APPLICATION_FORM_VERSION, DECLINE_REASONS, ScoreRunRequest, type ApplicationCreateRequest, type ApplicationDecisionRequest, type ApplicationDto,
-  type ApplicationListQuery, type ApplicationPatchRequest, type ApplicationSignoffRequest, type ApplicationSummaryDto, type DeclineReason,
+  type ApplicationListQuery, type ApplicationPatchRequest, type FraudCheckDto, type FraudReviewRequest, type FraudStatus, type ApplicationSignoffRequest, type ApplicationSummaryDto, type DeclineReason,
   type DocumentReviewRequest, type ProductDto, type ReplayDto,
 } from '@lendgrid/schemas';
 import { addDays, addMonths } from '@lendgrid/loan-engine';
@@ -19,6 +19,7 @@ import { fileUsable, FilesService } from '../files/index.js';
 import { approvalLimit, userNames, type Principal } from '../identity/index.js';
 import { StatementsService } from '../statements/index.js';
 import { ProductsService } from '../products/index.js';
+import { evaluateFraud, FRAUD_RULES_VERSION, NEARBY_DEGREES, sameFlags, type FraudCode, type FraudFacts, type FraudFlag, type FraudRelated } from './fraud-rules.js';
 
 type Row = typeof applications.$inferSelect;
 
@@ -28,6 +29,19 @@ const invalidState = (row: Row, action: string) =>
 const makerChecker = (what: string) => new AppError(403, 'MAKER_CHECKER', `You captured this application`, `Another staff member must ${what}.`);
 export const applicationEtag = (r: { id: string; revision: number }) => `W/"${r.id}:${r.revision}"`;
 const KNOWN_KINDS = new Set<string>(FILE_KINDS);
+/** Submitted and not yet final: fraud checks can run and be reviewed only in these states. */
+const CHECKABLE_STATES = ['SUBMITTED', 'IN_VERIFICATION', 'IN_REVIEW', 'REFERRED'] as const;
+const MAX_RELATED = 20;
+const fraudConfirmed = () =>
+  new AppError(422, 'FRAUD_CONFIRMED', 'A reviewer confirmed fraud on this application', 'It cannot be approved. Decline it with the reason "suspected fraud".');
+
+type FraudState = { check: typeof fraudChecks.$inferSelect | null; review: typeof fraudReviews.$inferSelect | null; confirmed: boolean };
+function fraudStatus(f: FraudState | undefined): FraudStatus {
+  if (!f?.check) return f?.confirmed ? 'confirmed' : 'not_checked';
+  if (f.confirmed) return 'confirmed';
+  if (f.check.outcome === 'clear') return 'clear';
+  return f.review ? 'cleared' : 'pending_review';
+}
 
 type StoredPolicyResult = { outcome: 'pass' | 'refer' | 'decline'; results: { id: string; fired: boolean; outcome: 'refer' | 'decline'; reason: string; values: Record<string, string | number | boolean | null> }[] };
 function policyDto(raw: unknown): NonNullable<ApplicationDto['score']>['policy'] {
@@ -138,6 +152,7 @@ export class ApplicationsService {
       }
       await tx.update(applications).set({ state: 'SUBMITTED', submittedAt: new Date() }).where(eq(applications.id, id));
       await this.record(tx, p, 'application.submit', id, meta, { required_documents: required });
+      await this.runFraudCheckIn(tx, p, current, 'submit', meta);
     });
     return this.get(p, id);
   }
@@ -176,6 +191,8 @@ export class ApplicationsService {
     const row = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, id));
     if (row.state !== 'IN_VERIFICATION') throw invalidState(row, 'complete verification of');
     if (row.officerId === p.userId) throw makerChecker('complete verification');
+    // Re-check with what is known now; a check that raises the same concerns keeps its review (no new row).
+    await withTenant(this.db, p.tenantId, (tx) => this.runFraudCheckIn(tx, p, row, 'verification', meta));
     const blockers = await this.verificationBlockers(p, row);
     if (blockers.length) throw new AppError(422, 'NOT_READY', 'Verification is not complete', blockers.join(' '));
     const run = await this.scoreApplication(p, row, meta);
@@ -210,7 +227,10 @@ export class ApplicationsService {
     const product = await this.products.get(p, row.productId);
     const amountMinor = body.decision === 'approve' && body.amount ? this.checkLimits(product, body.amount, body.term ?? row.requestedTerm) : row.requestedAmountMinor;
     const term = body.term ?? row.requestedTerm;
-    if (body.decision === 'approve') await this.assertWithinApprovalLimit(p, row.currency, amountMinor);
+    if (body.decision === 'approve') {
+      await this.assertNotConfirmedFraud(p, id);
+      await this.assertWithinApprovalLimit(p, row.currency, amountMinor);
+    }
 
     const decision =
       (await this.decisioning.decisionForRun(p, row.scoreRunId)) ??
@@ -251,7 +271,10 @@ export class ApplicationsService {
     const row = await withTenant(this.db, p.tenantId, (tx) => this.load(tx, id));
     if (row.state !== 'REFERRED' || !row.decisionId || !row.approvedAmountMinor) throw invalidState(row, 'sign off');
     if (row.officerId === p.userId) throw makerChecker('sign it off');
-    if (body.approved) await this.assertWithinApprovalLimit(p, row.currency, row.approvedAmountMinor);
+    if (body.approved) {
+      await this.assertNotConfirmedFraud(p, id);
+      await this.assertWithinApprovalLimit(p, row.currency, row.approvedAmountMinor);
+    }
     const d = await this.decisioning.signoff(p, row.decisionId, { approved: body.approved, note: body.note }, meta);
     await withTenant(this.db, p.tenantId, async (tx) => {
       const current = await this.load(tx, id, true);
@@ -303,7 +326,16 @@ export class ApplicationsService {
       tx
         .select()
         .from(applications)
-        .where(and(q.state ? eq(applications.state, q.state) : ne(applications.state, 'WITHDRAWN'), q.borrower_id ? eq(applications.borrowerId, q.borrower_id) : undefined))
+        .where(and(
+          q.state ? eq(applications.state, q.state) : q.fraud ? inArray(applications.state, [...CHECKABLE_STATES]) : ne(applications.state, 'WITHDRAWN'),
+          q.borrower_id ? eq(applications.borrowerId, q.borrower_id) : undefined,
+          q.fraud === 'pending' ? sql`${applications.id} IN (
+            SELECT c.application_id FROM fraud_checks c
+            WHERE c.outcome = 'flagged'
+              AND NOT EXISTS (SELECT 1 FROM fraud_reviews r WHERE r.fraud_check_id = c.id)
+              AND NOT EXISTS (SELECT 1 FROM fraud_reviews r2 WHERE r2.application_id = c.application_id AND r2.outcome = 'confirmed')
+              AND c.created_at = (SELECT max(c2.created_at) FROM fraud_checks c2 WHERE c2.application_id = c.application_id))` : undefined,
+        ))
         .orderBy(q.sort === 'sla' ? asc(applications.stateChangedAt) : desc(applications.createdAt))
         .limit(q.limit),
     );
@@ -316,7 +348,8 @@ export class ApplicationsService {
       docs: await tx.select().from(applicationDocuments).where(eq(applicationDocuments.applicationId, id)).orderBy(asc(applicationDocuments.kind)),
     }));
     const [summary] = await this.summaries(p, [row]);
-    const names = await withTenant(this.db, p.tenantId, (tx) => userNames(tx, [row.decidedBy, ...docs.map((d) => d.verifiedBy)]));
+    const fraud = (await withTenant(this.db, p.tenantId, (tx) => this.fraudStates(tx, [id]))).get(id);
+    const names = await withTenant(this.db, p.tenantId, (tx) => userNames(tx, [row.decidedBy, ...docs.map((d) => d.verifiedBy), fraud?.review?.reviewedBy ?? null]));
     const run = row.scoreRunId ? await this.decisioning.scoreRunSummary(p, row.scoreRunId) : null;
     const decision = row.decisionId ? await this.decisioning.getDecision(p, row.decisionId) : null;
     const dec = (minor: bigint | null) => (minor === null ? null : toDecimalString(money(minor, row.currency)));
@@ -352,11 +385,129 @@ export class ApplicationsService {
             is_override: decision?.is_override ?? false, needs_signoff: decision?.status === 'awaiting sign-off',
           }
         : null,
+      fraud: {
+        status: fraudStatus(fraud),
+        check_id: fraud?.check?.id ?? null,
+        rules_version: fraud?.check?.rulesVersion ?? null,
+        checked_at: fraud?.check?.createdAt.toISOString() ?? null,
+        flags: (fraud?.check?.flags ?? []) as FraudCheckDto['flags'],
+        review: fraud?.review
+          ? { outcome: fraud.review.outcome, note: fraud.review.note, reviewed_by: names.get(fraud.review.reviewedBy) ?? null, reviewed_at: fraud.review.createdAt.toISOString() }
+          : null,
+      },
       blockers: await this.blockers(p, row),
     };
   }
 
+  /** Runs the fraud rules again on demand (e.g. after a borrower's details were corrected). */
+  async rerunFraudCheck(p: Principal, id: string, meta: RequestMeta): Promise<ApplicationDto> {
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const row = await this.load(tx, id, true);
+      if (!(CHECKABLE_STATES as readonly string[]).includes(row.state)) throw invalidState(row, 'run fraud checks on');
+      await this.runFraudCheckIn(tx, p, row, 'manual', meta);
+    });
+    return this.get(p, id);
+  }
+
+  /**
+   * A reviewer's decision on the latest flagged check: cleared (the flags have an innocent explanation) or confirmed
+   * (fraud; the application can then only be declined or withdrawn). Never the capturing officer (also a DB trigger).
+   */
+  async reviewFraud(p: Principal, id: string, body: FraudReviewRequest, meta: RequestMeta): Promise<ApplicationDto> {
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const row = await this.load(tx, id, true);
+      if (!(CHECKABLE_STATES as readonly string[]).includes(row.state)) throw invalidState(row, 'review fraud flags on');
+      if (row.officerId === p.userId) throw makerChecker('review the fraud flags');
+      const state = (await this.fraudStates(tx, [id])).get(id);
+      const status = fraudStatus(state);
+      if (status !== 'pending_review') {
+        throw new AppError(409, 'INVALID_STATE', status === 'confirmed' ? 'Fraud has already been confirmed on this application' : 'There are no fraud flags waiting for review');
+      }
+      await tx.insert(fraudReviews).values({
+        id: newId(), tenantId: p.tenantId, applicationId: id, fraudCheckId: state!.check!.id, outcome: body.outcome, note: body.note, reviewedBy: p.userId,
+      });
+      await this.record(tx, p, `application.fraud.${body.outcome}`, id, meta, {
+        fraud_check_id: state!.check!.id, flags: (state!.check!.flags as FraudFlag[]).map((f) => f.code),
+      });
+    });
+    return this.get(p, id);
+  }
+
   // ---------------------------------------------------------------------------------------------------------------
+
+  /**
+   * Gathers the facts inside the caller's transaction (tenant data only, ids only), evaluates the fixed rules and stores
+   * the check. If the latest check fired the same rules, it is kept (with any review) instead of asking for a new review.
+   */
+  private async runFraudCheckIn(tx: Tx, p: Principal, row: Row, trigger: 'submit' | 'verification' | 'manual', meta: RequestMeta): Promise<void> {
+    const signals = await this.borrowers.fraudSignalsIn(tx, row.borrowerId, NEARBY_DEGREES);
+    const group = [row.borrowerId, ...signals.phoneSharedBorrowerIds];
+    const since = new Date(Date.now() - 30 * 86_400_000);
+    const open = await tx
+      .select({ id: applications.id })
+      .from(applications)
+      .where(and(eq(applications.borrowerId, row.borrowerId), ne(applications.id, row.id), inArray(applications.state, [...CHECKABLE_STATES])));
+    const recent = await tx
+      .select({ id: applications.id })
+      .from(applications)
+      .where(and(inArray(applications.borrowerId, group), gt(applications.createdAt, since)));
+    const confirmed = await tx
+      .selectDistinct({ id: fraudReviews.applicationId })
+      .from(fraudReviews)
+      .innerJoin(applications, eq(applications.id, fraudReviews.applicationId))
+      .where(and(eq(fraudReviews.outcome, 'confirmed'), inArray(applications.borrowerId, group), ne(applications.id, row.id)));
+
+    const facts: FraudFacts = {
+      prior_confirmed_fraud: confirmed.length,
+      open_applications_other: open.length,
+      phone_shared_with: signals.phoneSharedBorrowerIds.length,
+      possible_duplicate: signals.possibleDuplicate,
+      phone_group_applications_30d: recent.length + (recent.some((r) => r.id === row.id) ? 0 : 1),
+      nearby_borrowers_30d: signals.nearbyBorrowerIds30d?.length ?? null,
+    };
+    const ids = (xs: { id: string }[]) => xs.map((x) => x.id).filter((x) => x !== row.id).slice(0, MAX_RELATED);
+    const related: Partial<Record<FraudCode, FraudRelated>> = {
+      PRIOR_CONFIRMED_FRAUD: { borrower_ids: [], application_ids: ids(confirmed) },
+      OPEN_APPLICATION: { borrower_ids: [], application_ids: ids(open) },
+      SHARED_PHONE: { borrower_ids: signals.phoneSharedBorrowerIds.slice(0, MAX_RELATED), application_ids: [] },
+      PHONE_VELOCITY: { borrower_ids: [], application_ids: ids(recent) },
+      LOCATION_CLUSTER: { borrower_ids: (signals.nearbyBorrowerIds30d ?? []).slice(0, MAX_RELATED), application_ids: [] },
+    };
+    const result = evaluateFraud(facts, related);
+
+    const latest = (await this.fraudStates(tx, [row.id])).get(row.id)?.check;
+    if (latest && latest.rulesVersion === FRAUD_RULES_VERSION && latest.outcome === result.outcome && sameFlags(latest.flags as FraudFlag[], result.flags)) return;
+    const checkId = newId();
+    await tx.insert(fraudChecks).values({
+      id: checkId, tenantId: p.tenantId, applicationId: row.id, rulesVersion: FRAUD_RULES_VERSION, trigger, facts, flags: result.flags, outcome: result.outcome, runBy: p.userId,
+    });
+    await this.record(tx, p, 'application.fraud.check', row.id, meta, { fraud_check_id: checkId, trigger, outcome: result.outcome, flags: result.flags.map((f) => f.code) });
+  }
+
+  /** Latest check per application, its review, and whether fraud was ever confirmed (sticky across later checks). */
+  private async fraudStates(tx: Tx, applicationIds: string[]): Promise<Map<string, FraudState>> {
+    const out = new Map<string, FraudState>();
+    if (!applicationIds.length) return out;
+    const checks = await tx
+      .select()
+      .from(fraudChecks)
+      .where(inArray(fraudChecks.applicationId, applicationIds))
+      .orderBy(desc(fraudChecks.createdAt), desc(fraudChecks.id));
+    const reviews = await tx.select().from(fraudReviews).where(inArray(fraudReviews.applicationId, applicationIds));
+    for (const c of checks) if (!out.has(c.applicationId)) out.set(c.applicationId, { check: c, review: null, confirmed: false });
+    for (const r of reviews) {
+      const s = out.get(r.applicationId) ?? { check: null, review: null, confirmed: false };
+      if (r.outcome === 'confirmed') s.confirmed = true;
+      if (s.check?.id === r.fraudCheckId) s.review = r;
+      out.set(r.applicationId, s);
+    }
+    return out;
+  }
+
+  private async assertNotConfirmedFraud(p: Principal, id: string): Promise<void> {
+    const state = (await withTenant(this.db, p.tenantId, (tx) => this.fraudStates(tx, [id]))).get(id);
+    if (state?.confirmed) throw fraudConfirmed();
+  }
 
   private async transition(p: Principal, id: string, meta: RequestMeta, from: Row['state'], to: Row['state'], action: string, what: string): Promise<void> {
     await withTenant(this.db, p.tenantId, async (tx) => {
@@ -432,6 +583,11 @@ export class ApplicationsService {
     const borrower = await this.borrowers.snapshot(p, row.borrowerId);
     if (borrower.kycStatus !== 'verified') out.push("The borrower's ID document has not been verified (KYC).");
     if (row.currency !== 'USD') out.push('ZiG applications cannot be scored yet: the scorecard is calibrated in USD.');
+    const fraud = (await withTenant(this.db, p.tenantId, (tx) => this.fraudStates(tx, [row.id]))).get(row.id);
+    if (fraudStatus(fraud) === 'pending_review') {
+      const codes = ((fraud?.check?.flags ?? []) as FraudFlag[]).map((f) => f.code.toLowerCase().replaceAll('_', ' '));
+      out.push(`A fraud reviewer (not the capturing officer) must review the flags: ${codes.join(', ')}.`);
+    }
     return out;
   }
 
@@ -493,6 +649,7 @@ export class ApplicationsService {
     const productIds = [...new Set(rows.map((r) => r.productId))];
     const products = new Map((await Promise.all(productIds.map((id) => this.products.get(p, id)))).map((x) => [x.id, x]));
     const officers = await withTenant(this.db, p.tenantId, (tx) => userNames(tx, rows.map((r) => r.officerId)));
+    const fraud = await withTenant(this.db, p.tenantId, (tx) => this.fraudStates(tx, rows.map((r) => r.id)));
     return rows.map((r) => {
       const prod = products.get(r.productId)!;
       return {
@@ -500,6 +657,7 @@ export class ApplicationsService {
         product: { id: prod.id, code: prod.code, version: prod.version, name: prod.name }, currency: r.currency as 'USD' | 'ZWG',
         requested_amount: toDecimalString(money(r.requestedAmountMinor, r.currency)), requested_term: r.requestedTerm, term_unit: prod.term_unit,
         officer: { id: r.officerId, name: officers.get(r.officerId) ?? '' }, state_changed_at: r.stateChangedAt.toISOString(), created_at: r.createdAt.toISOString(),
+        fraud_status: fraudStatus(fraud.get(r.id)),
       };
     });
   }

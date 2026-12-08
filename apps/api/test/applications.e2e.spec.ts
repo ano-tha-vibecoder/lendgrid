@@ -156,7 +156,7 @@ describe('draft → approved', () => {
       tx.select({ action: auditLog.action }).from(auditLog).where(and(eq(auditLog.entityType, 'application'), eq(auditLog.entityId, appId))).orderBy(asc(auditLog.id)),
     );
     expect(rows.map((r) => r.action)).toEqual([
-      'application.create', 'application.update', 'application.submit', 'application.verification.start',
+      'application.create', 'application.update', 'application.submit', 'application.fraud.check', 'application.verification.start',
       'application.document.verified', 'application.document.verified', 'application.verification.complete', 'application.decide',
     ]);
   });

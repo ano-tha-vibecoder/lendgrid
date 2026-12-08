@@ -49,3 +49,28 @@ export const applicationDocuments = pgTable('application_documents', {
   verifiedBy: uuid('verified_by'),
   verifiedAt: ts('verified_at'),
 });
+
+/** migrations/0018_fraud_checks.sql: append-only fraud checks and their reviews (docs/09-FRAUD-CHECKS.md). */
+export const fraudChecks = pgTable('fraud_checks', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  applicationId: uuid('application_id').notNull(),
+  rulesVersion: text('rules_version').notNull(),
+  trigger: text('trigger', { enum: ['submit', 'verification', 'manual'] }).notNull(),
+  facts: jsonb('facts').$type<Record<string, unknown>>().notNull(),
+  flags: jsonb('flags').$type<unknown[]>().notNull(),
+  outcome: text('outcome', { enum: ['clear', 'flagged'] }).notNull(),
+  runBy: uuid('run_by').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const fraudReviews = pgTable('fraud_reviews', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  applicationId: uuid('application_id').notNull(),
+  fraudCheckId: uuid('fraud_check_id').notNull(),
+  outcome: text('outcome', { enum: ['cleared', 'confirmed'] }).notNull(),
+  note: text('note').notNull(),
+  reviewedBy: uuid('reviewed_by').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});

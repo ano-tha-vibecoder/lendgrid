@@ -10,12 +10,13 @@ import { ApiError } from '@/lib/api';
 import { formatDate, formatMoney } from '@/lib/format';
 
 /** Queue tabs: what each role works on, oldest first (SLA order) for the work queues. */
-const TABS: { key: string; label: string; state?: ApplicationState; sla: boolean }[] = [
+const TABS: { key: string; label: string; state?: ApplicationState; sla: boolean; fraud?: boolean }[] = [
   { key: 'all', label: 'All', sla: false },
   { key: 'SUBMITTED', label: 'To verify', state: 'SUBMITTED', sla: true },
   { key: 'IN_VERIFICATION', label: 'Verifying', state: 'IN_VERIFICATION', sla: true },
   { key: 'IN_REVIEW', label: 'To decide', state: 'IN_REVIEW', sla: true },
   { key: 'REFERRED', label: 'Referred', state: 'REFERRED', sla: true },
+  { key: 'FRAUD', label: 'Fraud review', sla: true, fraud: true },
   { key: 'DRAFT', label: 'Drafts', state: 'DRAFT', sla: false },
   { key: 'APPROVED', label: 'Approved', state: 'APPROVED', sla: false },
   { key: 'DECLINED', label: 'Declined', state: 'DECLINED', sla: false },
@@ -25,14 +26,14 @@ const TABS: { key: string; label: string; state?: ApplicationState; sla: boolean
 const age = (iso: string) => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000));
 
 export default function ApplicationsPage() {
-  const { call } = useSession();
+  const { call, can } = useSession();
   const [tab, setTab] = useState(TABS[0]!);
   const [rows, setRows] = useState<ApplicationSummaryDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setRows(null);
-    const q = new URLSearchParams({ sort: tab.sla ? 'sla' : 'recent', ...(tab.state ? { state: tab.state } : {}) });
+    const q = new URLSearchParams({ sort: tab.sla ? 'sla' : 'recent', ...(tab.state ? { state: tab.state } : {}), ...(tab.fraud ? { fraud: 'pending' } : {}) });
     call<{ data: ApplicationSummaryDto[] }>(`/applications?${q}`)
       .then((r) => setRows(r.data))
       .catch((e: unknown) => setError(e instanceof ApiError ? e.message : 'Could not load applications'));
@@ -43,7 +44,7 @@ export default function ApplicationsPage() {
       <h1 className="text-2xl font-bold tracking-tight">Applications</h1>
       <p className="mt-1 text-sm text-muted">Start a new application from the borrower’s page. Work queues are oldest first.</p>
       <div role="tablist" aria-label="Queue" className="mt-6 flex flex-wrap gap-1">
-        {TABS.map((t) => (
+        {TABS.filter((t) => !t.fraud || can('fraud.review')).map((t) => (
           <button key={t.key} type="button" role="tab" aria-selected={tab.key === t.key} onClick={() => setTab(t)}
             className={`rounded-lg px-3 py-1.5 text-sm font-semibold transition ${tab.key === t.key ? 'bg-forest-800 text-white' : 'text-ink-soft hover:bg-surface'}`}>
             {t.label}
@@ -79,7 +80,11 @@ export default function ApplicationsPage() {
                     <td className="px-4 py-3">{a.product.name}<div className="font-mono text-xs text-muted">{a.product.code} v{a.product.version}</div></td>
                     <td className="px-4 py-3 tabular-nums">{formatMoney(a.requested_amount, a.currency)}<div className="text-xs text-muted">{a.requested_term} {a.term_unit}s</div></td>
                     <td className="px-4 py-3">{a.officer.name}</td>
-                    <td className="px-4 py-3"><StatePill state={a.state} /></td>
+                    <td className="px-4 py-3">
+                      <StatePill state={a.state} />
+                      {a.fraud_status === 'pending_review' ? <div className="mt-1 text-xs font-semibold text-warn">Fraud flags to review</div> : null}
+                      {a.fraud_status === 'confirmed' ? <div className="mt-1 text-xs font-semibold text-danger">Fraud confirmed</div> : null}
+                    </td>
                     <td className={`px-4 py-3 tabular-nums ${tab.sla && age(a.state_changed_at) >= 2 ? 'font-semibold text-danger' : 'text-muted'}`}>
                       {age(a.state_changed_at) === 0 ? 'Today' : `${age(a.state_changed_at)} day${age(a.state_changed_at) === 1 ? '' : 's'}`}
                       <span className="sr-only"> in {STATE_LABEL[a.state]}</span>

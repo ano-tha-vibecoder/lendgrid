@@ -83,6 +83,10 @@ async function scored(borrowerId: string, form: object = chiedza, amount = '300.
   await request(http).post(`/v1/applications/${a.body.id}/submit`).set(as('officer')).expect(200);
   const v = await request(http).post(`/v1/applications/${a.body.id}/verification/start`).set(as('manager')).expect(200);
   for (const d of v.body.documents) await request(http).post(`/v1/applications/${a.body.id}/documents/${d.id}`).set(as('manager')).send({ status: 'verified' }).expect(200);
+  // Test borrowers share a name pattern, date of birth or phone, so fraud checks flag them; a reviewer clears them first.
+  if (v.body.fraud.status === 'pending_review') {
+    await request(http).post(`/v1/applications/${a.body.id}/fraud-review`).set(as('manager')).send({ outcome: 'cleared', note: 'Test borrowers: checked' }).expect(200);
+  }
   return (await request(http).post(`/v1/applications/${a.body.id}/verification/complete`).set(as('manager')).expect(200)).body;
 }
 
