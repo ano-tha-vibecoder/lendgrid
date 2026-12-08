@@ -221,3 +221,28 @@ describe('confirmed fraud', () => {
     expect(String((err as { cause?: { message?: string } }).cause?.message ?? err)).toMatch(/fraud_review_maker_checker/);
   });
 });
+
+describe('fraud rule report', () => {
+  type Rule = { code: string; fired: number; cleared: number; confirmed: number; pending: number; confirm_rate_bp: number | null; median_hours_to_review: number | null };
+
+  it('counts fires, clears, confirms and pending per rule (the scenarios above plus the seed)', async () => {
+    const r = await request(http).get('/v1/applications/fraud-report').set(as('manager')).expect(200);
+    const rule = (code: string) => (r.body.rules as Rule[]).find((x) => x.code === code);
+    // Seed check (cleared) + Kuda (cleared).
+    expect(rule('SHARED_PHONE')).toMatchObject({ fired: 2, cleared: 2, confirmed: 0, pending: 0, confirm_rate_bp: 0 });
+    // Simba's second application (confirmed) and third (still waiting).
+    expect(rule('OPEN_APPLICATION')).toMatchObject({ fired: 2, confirmed: 1, pending: 1, confirm_rate_bp: 10_000 });
+    expect(rule('PRIOR_CONFIRMED_FRAUD')).toMatchObject({ fired: 1, pending: 1, confirm_rate_bp: null, median_hours_to_review: null });
+    expect(rule('SHARED_PHONE')!.median_hours_to_review).toBeGreaterThanOrEqual(0);
+    expect(r.body.totals).toMatchObject({ confirmed: 1, pending: 1 });
+    expect(r.body.totals.applications_checked).toBeGreaterThanOrEqual(r.body.totals.applications_flagged);
+    expect(r.body.to).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('a window before any check is empty; bad ranges and officers are refused', async () => {
+    const empty = await request(http).get('/v1/applications/fraud-report?from=2020-01-01&to=2020-01-31').set(as('manager')).expect(200);
+    expect(empty.body).toMatchObject({ rules: [], totals: { applications_checked: 0, applications_flagged: 0 } });
+    await request(http).get('/v1/applications/fraud-report?from=2026-02-01&to=2026-01-01').set(as('manager')).expect(422);
+    await request(http).get('/v1/applications/fraud-report').set(as('officer')).expect(403);
+  });
+});

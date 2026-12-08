@@ -4,7 +4,7 @@ import { applicationDocuments, applications, FILE_KINDS, fraudChecks, fraudRevie
 import { money, parse, toDecimalString } from '@lendgrid/money';
 import {
   APPLICATION_FORM_VERSION, DECLINE_REASONS, ScoreRunRequest, type ApplicationCreateRequest, type ApplicationDecisionRequest, type ApplicationDto,
-  type ApplicationListQuery, type ApplicationPatchRequest, type FraudCheckDto, type FraudReviewRequest, type FraudStatus, type ApplicationSignoffRequest, type ApplicationSummaryDto, type DeclineReason,
+  type ApplicationListQuery, type ApplicationPatchRequest, type FraudCheckDto, type FraudReportDto, type FraudReportQuery, type FraudReviewRequest, type FraudStatus, type ApplicationSignoffRequest, type ApplicationSummaryDto, type DeclineReason,
   type DocumentReviewRequest, type ProductDto, type ReplayDto,
 } from '@lendgrid/schemas';
 import { addDays, addMonths } from '@lendgrid/loan-engine';
@@ -431,6 +431,62 @@ export class ApplicationsService {
       });
     });
     return this.get(p, id);
+  }
+
+  /**
+   * Per-rule fire, clear and confirm counts over a window of business dates (by check date). A review counts for every
+   * rule its check fired. Small numbers mean little: the web page says so below 20 reviews.
+   */
+  async fraudReport(p: Principal, q: FraudReportQuery): Promise<FraudReportDto> {
+    const to = q.to ?? todayInHarare();
+    const from = q.from ?? addDays(to, -89);
+    return withTenant(this.db, p.tenantId, async (tx) => {
+      const window = sql`(c.created_at AT TIME ZONE 'Africa/Harare')::date BETWEEN ${from}::date AND ${to}::date`;
+      const live = sql`a.state IN ('SUBMITTED','IN_VERIFICATION','IN_REVIEW','REFERRED')`;
+      const latest = sql`c.created_at = (SELECT max(c2.created_at) FROM fraud_checks c2 WHERE c2.application_id = c.application_id)`;
+      const rows = async <T>(q: ReturnType<typeof sql>) => ((await tx.execute(q)) as unknown as { rows: T[] }).rows;
+      type RuleRow = { rules_version: string; code: string; fired: number; cleared: number; confirmed: number; pending: number; abandoned: number; median_hours: number | string | null };
+      const rules = await rows<RuleRow>(sql`
+        SELECT c.rules_version, f->>'code' AS code, count(*)::int AS fired,
+          count(*) FILTER (WHERE r.outcome = 'cleared')::int AS cleared,
+          count(*) FILTER (WHERE r.outcome = 'confirmed')::int AS confirmed,
+          count(*) FILTER (WHERE r.id IS NULL AND ${latest} AND ${live})::int AS pending,
+          count(*) FILTER (WHERE r.id IS NULL AND NOT (${latest} AND ${live}))::int AS abandoned,
+          percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.created_at - c.created_at) / 3600) AS median_hours
+        FROM fraud_checks c
+        CROSS JOIN LATERAL jsonb_array_elements(c.flags) f
+        JOIN applications a ON a.id = c.application_id
+        LEFT JOIN fraud_reviews r ON r.fraud_check_id = c.id
+        WHERE c.outcome = 'flagged' AND ${window}
+        GROUP BY 1, 2
+        ORDER BY 1 DESC, fired DESC, 2`);
+      const [t] = await rows<Record<string, number>>(sql`
+        SELECT count(DISTINCT c.application_id)::int AS checked,
+          count(DISTINCT c.application_id) FILTER (WHERE c.outcome = 'flagged')::int AS flagged,
+          count(DISTINCT r.id) FILTER (WHERE r.outcome = 'cleared')::int AS cleared,
+          count(DISTINCT r.id) FILTER (WHERE r.outcome = 'confirmed')::int AS confirmed,
+          count(DISTINCT c.id) FILTER (WHERE c.outcome = 'flagged' AND r.id IS NULL AND ${latest} AND ${live})::int AS pending,
+          count(DISTINCT c.id) FILTER (WHERE c.outcome = 'flagged' AND r.id IS NULL AND NOT (${latest} AND ${live}))::int AS abandoned
+        FROM fraud_checks c
+        JOIN applications a ON a.id = c.application_id
+        LEFT JOIN fraud_reviews r ON r.fraud_check_id = c.id
+        WHERE ${window}`);
+      return {
+        from, to,
+        totals: {
+          applications_checked: t?.checked ?? 0, applications_flagged: t?.flagged ?? 0, cleared: t?.cleared ?? 0,
+          confirmed: t?.confirmed ?? 0, pending: t?.pending ?? 0, abandoned: t?.abandoned ?? 0,
+        },
+        rules: rules.map((r) => {
+          const reviewed = r.cleared + r.confirmed;
+          return {
+            rules_version: r.rules_version, code: r.code, fired: r.fired, cleared: r.cleared, confirmed: r.confirmed, pending: r.pending, abandoned: r.abandoned,
+            confirm_rate_bp: reviewed ? Math.round((r.confirmed * 10_000) / reviewed) : null,
+            median_hours_to_review: r.median_hours === null ? null : Math.round(Number(r.median_hours) * 10) / 10,
+          };
+        }),
+      };
+    });
   }
 
   // ---------------------------------------------------------------------------------------------------------------

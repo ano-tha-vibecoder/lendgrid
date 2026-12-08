@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import {
-  ApplicationCreateRequest, ApplicationDecisionRequest, ApplicationListQuery, ApplicationPatchRequest, ApplicationSignoffRequest, DocumentReviewRequest, FraudReviewRequest,
+  ApplicationCreateRequest, ApplicationDecisionRequest, ApplicationListQuery, ApplicationPatchRequest, ApplicationSignoffRequest, DocumentReviewRequest, FraudReportQuery, FraudReviewRequest,
   type ApplicationDto, type ApplicationSummaryDto,
 } from '@lendgrid/schemas';
 import { ZodPipe } from '../../common/zod.pipe.js';
@@ -40,6 +40,13 @@ class ApplicationsController {
   @Get()
   async list(@CurrentPrincipal() p: Principal, @Query(new ZodPipe(ApplicationListQuery)) q: ApplicationListQuery): Promise<{ data: ApplicationSummaryDto[] }> {
     return { data: await this.apps.list(p, q) };
+  }
+
+  /** Per-rule fire / clear / confirm counts for tuning thresholds. Declared before `:id` so it is not parsed as an id. */
+  @RequirePermission('fraud.review')
+  @Get('fraud-report')
+  fraudReport(@CurrentPrincipal() p: Principal, @Query(new ZodPipe(FraudReportQuery)) q: FraudReportQuery) {
+    return this.apps.fraudReport(p, q);
   }
 
   @RequirePermission('application.read')

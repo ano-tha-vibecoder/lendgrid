@@ -51,6 +51,9 @@ export default function ApplicationsPage() {
           </button>
         ))}
       </div>
+      {tab.fraud ? (
+        <p className="mt-3 text-sm"><Link href="/applications/fraud-report" className="font-semibold text-forest-700 hover:underline">How each fraud rule is performing →</Link></p>
+      ) : null}
       <div className="mt-4">
         {error ? <Alert tone="danger" title={error} /> : null}
         {!rows && !error ? (
