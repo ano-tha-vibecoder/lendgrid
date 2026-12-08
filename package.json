@@ -15,23 +15,24 @@
     "dev": "turbo run dev"
   },
   "devDependencies": {
-    "@types/node": "^22.20.5",
-    "turbo": "^2.11.8",
+    "@types/node": "^22.20.7",
+    "turbo": "^2.11.13",
     "typescript": "^6.0.3",
-    "vitest": "^3.2.0"
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
   },
   "pnpm": {
     "overrides": {
       "next>postcss": "^8.5.23",
       "source-map-js": "^1.2.2",
-      "sharp": "^0.35.5"
+      "sharp": "^0.35.5",
+      "@nestjs/cli>minimatch": "^11.0.10",
+      "@expo/fingerprint>minimatch": "^11.0.10"
     },
     "auditConfig": {
       "ignoreGhsas": [
-        "GHSA-w5hq-g745-h8pq",
         "GHSA-vcc3-ghjq-m6fr",
-        "GHSA-86w9-cpqp-85rv",
-        "GHSA-vfj7-8cjw-p6xm"
+        "GHSA-qr28-fpjm-wq7f"
       ]
     }
   }
