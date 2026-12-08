@@ -24,11 +24,11 @@
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",
     "drizzle-orm": "^0.45.4",
-    "postgres": "^3.4.0",
-    "uuidv7": "^1.0.2"
+    "postgres": "^3.4.10",
+    "uuidv7": "^1.2.1"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.3.0",
+    "@electric-sql/pglite": "^0.3.16",
     "@lendgrid/config": "workspace:*"
   }
 }

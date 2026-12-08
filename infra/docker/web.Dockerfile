@@ -2,7 +2,9 @@
 # Back-office web app (Next.js standalone server).
 # Build from the repo root: docker build -f infra/docker/web.Dockerfile -t lendgrid-web .
 FROM node:22.23-alpine AS build
-RUN npm install -g pnpm@9.15.9
+# Same pnpm as `packageManager` in package.json (CI checks they match): pnpm 10 applies the supply-chain
+# settings in pnpm-workspace.yaml and .pnpmfile.cjs, and its lockfile checksums only validate with pnpm 10.
+RUN npm install -g pnpm@10.34.7
 WORKDIR /repo
 COPY . .
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
