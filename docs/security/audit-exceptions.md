@@ -4,7 +4,15 @@
 
 | Advisory | Package | Path | Why it is accepted | Review |
 |---|---|---|---|---|
-| GHSA-86w9-cpqp-85rv (high) | node-forge ≤1.4.0 | `expo` → `@expo/cli` → `@expo/code-signing-certificates` | Build-time CLI only (code-signing for Expo Updates, which LendGrid does not use). Not in the app bundle or any server. No patched version published. | 2026-11-01 |
-| GHSA-vfj7-8cjw-p6xm (high) | braces ≤3.0.3 | `react-native` → Metro → micromatch | Metro bundler at build time, on developer machines and CI, with our own glob patterns. Not in the app bundle. No patched version published. | 2026-11-01 |
-| GHSA-w5hq-g745-h8pq (moderate) | uuid <11.1.1 | `@expo/config-plugins` → `xcode` | Build-time iOS project tooling; the vulnerable v3/v5/v6 buffer API is not called with untrusted input. | 2026-11-01 |
-| GHSA-vcc3-ghjq-m6fr (moderate) | decode-uri-component ≤0.4.2 | `expo-router` → `query-string@7` | In the field app bundle (deep-link parsing). Worst case is a slow parse of a malformed link on the officer's own phone; the app registers no public deep links. The fix (0.5) is ESM-only and breaks query-string 7. | 2026-11-01 |
+| GHSA-vcc3-ghjq-m6fr (moderate) | decode-uri-component ≤0.4.2 | `expo-router` → `query-string@7` | See below. | 2027-01-08 |
+| GHSA-qr28-fpjm-wq7f (high) | decode-uri-component ≤0.5.0 | `expo-router` → `query-string@7` | See below. | 2027-01-08 |
+
+**decode-uri-component (both advisories).** Both are denial of service: slow decoding of malformed percent-encoded input (GHSA-qr28: about 224 KB of input blocks for about 20 s). In LendGrid this code runs only in the field app, where expo-router parses in-app routes and links using the app's custom scheme `lendgrid-field://` (`apps/field/app.json`). Any web page or app on the officer's phone can open such a link, so the worst case is a frozen field app on one phone until it is closed. There is no data exposure, the server never runs this code, and unsynced work stays in the encrypted outbox. It cannot be fixed by an override: the fixed versions (0.5.1) are ESM-only with a default export, and `query-string@7` loads the package with `require()` and calls it directly, so the router would break. **Remove** when expo-router moves off `query-string@7` (check on each Expo SDK update), or sooner if a CommonJS-compatible fix is published.
+
+## Removed
+
+| Advisory | Package | Removed | Why |
+|---|---|---|---|
+| GHSA-86w9-cpqp-85rv | node-forge | 2026-12-08 | Fixed version (1.4.4) now resolved via Expo SDK 57 patch updates. |
+| GHSA-vfj7-8cjw-p6xm | braces | 2026-12-08 | The advisory (unreviewed) no longer names an affected package or range, so the audit stopped matching it. braces 3.0.3 is still present through Metro at build time only; the original assessment (not in the app bundle, our own glob patterns) still holds. |
+| GHSA-w5hq-g745-h8pq | uuid | 2026-12-08 | No longer in the dependency tree (the Expo SDK 57 patch updates dropped uuid@7). |
