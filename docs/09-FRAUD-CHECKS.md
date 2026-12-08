@@ -45,7 +45,12 @@ The credit policy (`packages/scoring/src/policy.ts`) already refers applications
 - **Device signals.** In LendGrid, officers capture applications on their own devices. "Many applications from one device" is therefore normal, not suspicious. This would only become useful with borrower self-service.
 - **Odd-hours capture.** Field applications reach the server when the phone syncs, not when they were captured, so server times would mislead.
 
-## 7. Next steps
-1. Run a pilot with design partners and record how often each rule fires and how often it is cleared. Tune thresholds and bump the version.
+## 7. Measuring the rules
+`GET /applications/fraud-report?from=&to=` (`fraud.review`; business dates, default the last 90 days). The web page is **Applications → Fraud review → How each fraud rule is performing**. For each rule version and code it shows how many flagged checks fired the rule, how many were cleared and confirmed, the confirm rate (confirmed ÷ reviewed), how many are waiting, how many were never reviewed, and the median hours to review. A review counts for every rule its check fired. Below 20 reviews the page marks rates as early signals.
+
+How to read it: a rule cleared nearly every time (e.g. `LOCATION_CLUSTER` at market sites) is costing reviewer time. Raise its threshold or drop it, and bump `FRAUD_RULES_VERSION`. A rule with a high confirm rate earns its place. Rows are split by rules version, so before/after a change can be compared.
+
+## 8. Next steps
+1. Run a pilot with design partners and watch the fraud report. Tune thresholds and bump the version.
 2. Ask partners for their known historical fraud cases to backtest the rules.
 3. Phase 2 (scoring): only once confirmed outcomes exist in volume.

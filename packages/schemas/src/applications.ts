@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ApplicantInput, OVERRIDE_REASONS } from './decisioning.js';
 import { DeclineReasonCode } from './decline-reasons.js';
-import { Decimal } from './products.js';
+import { BusinessDate, Decimal } from './products.js';
 
 export { DECLINE_REASONS, DeclineReasonCode, type DeclineReason } from './decline-reasons.js';
 
@@ -98,6 +98,34 @@ export interface FraudCheckDto {
   checked_at: string | null;
   flags: { code: string; severity: 'high' | 'medium'; message: string; related: { borrower_ids: string[]; application_ids: string[] } }[];
   review: { outcome: 'cleared' | 'confirmed'; note: string; reviewed_by: string | null; reviewed_at: string } | null;
+}
+
+/** Fraud rule report window (business dates, Africa/Harare); defaults to the last 90 days. */
+export const FraudReportQuery = z
+  .object({ from: BusinessDate.optional(), to: BusinessDate.optional() })
+  .refine((q) => !q.from || !q.to || q.from <= q.to, { message: '`from` must not be after `to`', path: ['from'] });
+export type FraudReportQuery = z.infer<typeof FraudReportQuery>;
+
+/** How each fraud rule behaved in a window: used to tune thresholds (docs/09-FRAUD-CHECKS.md §7). */
+export interface FraudReportDto {
+  from: string;
+  to: string;
+  totals: { applications_checked: number; applications_flagged: number; cleared: number; confirmed: number; pending: number; abandoned: number };
+  rules: {
+    rules_version: string;
+    code: string;
+    /** Flagged checks that fired this rule. */
+    fired: number;
+    cleared: number;
+    confirmed: number;
+    /** Latest check, not yet reviewed, application still in progress. */
+    pending: number;
+    /** Never reviewed: the application was withdrawn, declined or approved first, or a later check replaced this one. */
+    abandoned: number;
+    /** confirmed ÷ (cleared + confirmed), in basis points; null before any review. */
+    confirm_rate_bp: number | null;
+    median_hours_to_review: number | null;
+  }[];
 }
 
 export interface ReplayDto {
