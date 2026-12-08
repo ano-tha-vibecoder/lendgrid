@@ -93,6 +93,15 @@ export default function ApplicationPage() {
             </Panel>
           ) : null}
 
+          {a.fraud.status !== 'not_checked' ? (
+            <FraudPanel
+              fraud={a.fraud} busy={busy}
+              canReview={can('fraud.review') && !mine && ['SUBMITTED', 'IN_VERIFICATION', 'IN_REVIEW', 'REFERRED'].includes(a.state)}
+              canRerun={can('application.verify') && ['SUBMITTED', 'IN_VERIFICATION', 'IN_REVIEW', 'REFERRED'].includes(a.state)}
+              onRerun={() => act('fraud-checks')} onReview={(body) => act('fraud-review', body)}
+            />
+          ) : null}
+
           {a.documents.length ? (
             <Panel title="Document checklist">
               <ul className="divide-y divide-line text-sm">
@@ -291,6 +300,60 @@ function OfferPanel({ appId, canOffer }: { appId: string; canOffer: boolean }) {
           <div className="mt-3"><Btn primary disabled={busy} onClick={() => void offer()}>Make the loan offer</Btn></div>
         </>
       ) : <p className="text-sm text-muted">Approved. A loan officer makes the offer.</p>}
+    </Panel>
+  );
+}
+
+const FRAUD_STATUS: Record<ApplicationDto['fraud']['status'], { label: string; tone: string }> = {
+  not_checked: { label: 'Not checked', tone: 'text-muted' },
+  clear: { label: 'No flags', tone: 'text-forest-700' },
+  pending_review: { label: 'Needs review', tone: 'text-warn' },
+  cleared: { label: 'Cleared by reviewer', tone: 'text-forest-700' },
+  confirmed: { label: 'Fraud confirmed', tone: 'text-danger' },
+};
+
+/** Phase 1 fraud flags (docs/09-FRAUD-CHECKS.md): counts and links only; a reviewer who did not capture the application decides. */
+function FraudPanel({ fraud, busy, canReview, canRerun, onRerun, onReview }: {
+  fraud: ApplicationDto['fraud']; busy: boolean; canReview: boolean; canRerun: boolean; onRerun(): void; onReview(body: { outcome: 'cleared' | 'confirmed'; note: string }): void;
+}) {
+  const [note, setNote] = useState('');
+  const status = FRAUD_STATUS[fraud.status];
+  return (
+    <Panel title="Fraud checks" aside={<span className={`text-xs font-semibold ${status.tone}`}>{status.label}</span>}>
+      {fraud.flags.length ? (
+        <ul className="space-y-2.5 text-sm">
+          {fraud.flags.map((f) => (
+            <li key={f.code}>
+              <span className={`mr-2 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${f.severity === 'high' ? 'bg-danger-soft text-danger' : 'bg-canvas text-ink-soft'}`}>{f.severity}</span>
+              {f.message}
+              {f.related.borrower_ids.length || f.related.application_ids.length ? (
+                <div className="mt-1 flex flex-wrap gap-x-3 text-xs">
+                  {f.related.borrower_ids.map((b, i) => <Link key={b} href={`/borrowers/${b}`} className="text-forest-700 hover:underline">Borrower {i + 1}</Link>)}
+                  {f.related.application_ids.map((x, i) => <Link key={x} href={`/applications/${x}`} className="text-forest-700 hover:underline">Application {i + 1}</Link>)}
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-sm text-muted">No rule fired.</p>}
+      {fraud.checked_at ? <p className="mt-3 text-xs text-muted">Checked {formatDate(fraud.checked_at)} · rules {fraud.rules_version}</p> : null}
+      {fraud.review ? (
+        <p className="mt-2 text-sm"><span className="font-semibold">{fraud.review.outcome === 'confirmed' ? 'Confirmed' : 'Cleared'}</span> by {fraud.review.reviewed_by ?? 'a reviewer'}: {fraud.review.note}</p>
+      ) : null}
+      {fraud.status === 'pending_review' && canReview ? (
+        <div className="mt-4">
+          <label htmlFor="fraud-note" className="text-sm font-semibold">What did you check?</label>
+          <textarea id="fraud-note" value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={1000}
+            placeholder="e.g. Called both borrowers: they are sisters sharing one phone."
+            className="mt-1 w-full rounded-xl border border-line-strong bg-surface p-2.5 text-sm" />
+          <div className="flex gap-2">
+            <Btn primary disabled={busy || note.trim().length < 10} onClick={() => onReview({ outcome: 'cleared', note })}>Clear flags</Btn>
+            <Btn danger disabled={busy || note.trim().length < 10} onClick={() => onReview({ outcome: 'confirmed', note })}>Confirm fraud</Btn>
+          </div>
+          <p className="mt-2 text-xs text-muted">Confirmed fraud blocks approval; decline the application with “suspected fraud”.</p>
+        </div>
+      ) : null}
+      {canRerun && fraud.status !== 'confirmed' ? <Btn small disabled={busy} onClick={onRerun}>Run checks again</Btn> : null}
     </Panel>
   );
 }

@@ -7,6 +7,8 @@ import {
   approvalLimits,
   applicationDocuments,
   applications,
+  fraudChecks,
+  fraudReviews,
   auditLog,
   borrowerGroups,
   borrowers,
@@ -64,7 +66,7 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   'Branch Manager': [
     'role.read', 'borrower.read', 'borrower.write', 'application.read', 'application.approve', 'loan.read', 'report.read',
     'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'borrower.view_pii', 'device.manage', 'application.verify',
-    'loan.offer', 'loan.disburse.create', 'payment.write', 'payment.link', 'collection.write', 'report.export',
+    'loan.offer', 'loan.disburse.create', 'payment.write', 'payment.link', 'collection.write', 'report.export', 'fraud.review',
   ],
   'Loan Officer': [
     'borrower.read', 'borrower.write', 'application.read', 'application.write', 'loan.read', 'application.score', 'application.decide',
@@ -73,6 +75,7 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
   'Credit Analyst': [
     'borrower.read', 'borrower.view_pii', 'application.read', 'application.approve', 'loan.read',
     'application.score', 'application.decide', 'application.override.signoff', 'product.read', 'borrower.kyc', 'application.verify',
+    'fraud.review',
   ],
   Collections: ['borrower.read', 'loan.read', 'collection.write', 'payment.link', 'product.read'],
   Finance: [
@@ -269,6 +272,16 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
         data: { seed: true },
       });
       await tx.insert(applicationDocuments).values({ id: newId(), tenantId: t.id, applicationId, kind: 'id_front' });
+      // A flagged fraud check on it, cleared by the manager (fraud tables need rows in both tenants for the RLS suite).
+      const fraudCheckId = newId();
+      await tx.insert(fraudChecks).values({
+        id: fraudCheckId, tenantId: t.id, applicationId, rulesVersion: 'fraud-1.0', trigger: 'manual', runBy: managerId, outcome: 'flagged',
+        facts: { seed: true },
+        flags: [{ code: 'SHARED_PHONE', severity: 'medium', message: 'Seed flag', related: { borrower_ids: [], application_ids: [] } }],
+      });
+      await tx.insert(fraudReviews).values({
+        id: newId(), tenantId: t.id, applicationId, fraudCheckId, outcome: 'cleared', note: 'Seed: phone belongs to a family member', reviewedBy: managerId,
+      });
 
       // Chart of accounts in both currencies, an opening-float entry and its reversal.
       const accountIds = new Map<string, string>();

@@ -103,6 +103,8 @@ GET    /applications?state=IN_REVIEW&branch_id=&sort=sla
 ```
 Implemented (S5): create (`application.write`), `PATCH` (If-Match, DRAFT only), `/submit`, `/verification/start`, `/documents/{docId}` `{status, file_id?, note}`, `/verification/complete` (scores on the server), `/decision` `{decision, amount?, term?, decline_reasons[], override_reason_category?, note}`, `/signoff` `{approved, note, decline_reasons[]}`, `/withdraw`, `GET /applications?state=&borrower_id=&sort=sla|recent`. Every response lists `blockers` (what must happen before the next step). The `score` block carries `recommendation` (after policy), `scorecard_recommendation` (before), and `policy {outcome, rules[{id, fired, outcome, reason, reason_text, values}]}`. `GET /applications/{id}/replay` (`application.read`) re-runs the stored score run and returns `{score_run_id, scorecard_version, status: match|differs, diffs[]}`. Not yet: guarantors, collateral, bureau reports, offer/contract (S8).
 
+Fraud checks (S16, [09-FRAUD-CHECKS](09-FRAUD-CHECKS.md)): every application response carries `fraud {status: not_checked|clear|pending_review|cleared|confirmed, check_id, rules_version, checked_at, flags[{code, severity, message, related{borrower_ids[], application_ids[]}}], review{outcome, note, reviewed_by, reviewed_at}|null}`, and summaries carry `fraud_status`. `POST /applications/{id}/fraud-checks` (`application.verify`) re-runs the rules. `POST /applications/{id}/fraud-review` `{outcome: cleared|confirmed, note (10–1000)}` (`fraud.review`, never the capturing officer). `GET /applications?fraud=pending` is the review queue. A confirmed application cannot be approved (`FRAUD_CONFIRMED`).
+
 ### 2.6 Loans
 ```
 GET    /loans                                filters: state, bucket, branch, officer, product, currency
@@ -290,4 +292,4 @@ Scoring result (via `GET /applications/{id}/score-runs`):
 ```
 
 ## 5. Error codes (non-exhaustive)
-`TENANT_SUSPENDED`, `PERMISSION_DENIED`, `APPROVAL_LIMIT_EXCEEDED`, `MAKER_CHECKER_VIOLATION`, `CONSENT_MISSING`, `INVALID_STATE_TRANSITION`, `CURRENCY_MISMATCH`, `IDEMPOTENCY_CONFLICT`, `DUPLICATE_BORROWER`, `PRODUCT_NOT_ACTIVE`, `AMOUNT_OUT_OF_RANGE`, `DSR_CAP_EXCEEDED`, `PROVIDER_UNAVAILABLE`, `PAYMENT_ALREADY_ALLOCATED`, `LOAN_REPAID` (migration row repaid in full), `IMPORT_CONFLICT` (two imports raced).
+`TENANT_SUSPENDED`, `PERMISSION_DENIED`, `APPROVAL_LIMIT_EXCEEDED`, `MAKER_CHECKER_VIOLATION`, `CONSENT_MISSING`, `INVALID_STATE_TRANSITION`, `CURRENCY_MISMATCH`, `IDEMPOTENCY_CONFLICT`, `DUPLICATE_BORROWER`, `PRODUCT_NOT_ACTIVE`, `AMOUNT_OUT_OF_RANGE`, `DSR_CAP_EXCEEDED`, `PROVIDER_UNAVAILABLE`, `PAYMENT_ALREADY_ALLOCATED`, `LOAN_REPAID` (migration row repaid in full), `IMPORT_CONFLICT` (two imports raced), `FRAUD_CONFIRMED` (approval refused after a reviewer confirmed fraud).
