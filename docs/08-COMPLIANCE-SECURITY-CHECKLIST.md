@@ -10,10 +10,10 @@ I am not a lawyer. Treat this as a working checklist to take to a Zimbabwean leg
 - [ ] Cross-border transfer notification (if hosted outside ZW; also for KYC vendor processing abroad)
 - [ ] Consent texts per purpose (processing, bureau check, statement analysis, bureau reporting, marketing) in EN/SN/ND; versioned; evidence stored
 - [ ] Privacy notice template for MFIs to give borrowers
-- [ ] Data subject rights workflow: access, rectification, objection, erasure (balanced against AML retention)
+- [ ] Data subject rights workflow: access, rectification, objection, erasure (balanced against AML retention). *Tooling built (docs/10): request register with deadlines and an audited access export; erasure not built; response deadline still to confirm.*
 - [ ] Retention schedule: KYC and transaction records (AML period **[verify]**: 5 vs 7 years), statements raw text, photos, audit logs
-- [ ] Breach runbook: detect → contain → assess → notify POTRAZ within 24h → data subjects within 72h if high risk → post-mortem
-- [ ] Records of processing activities (ROPA)
+- [ ] Breach runbook: detect → contain → assess → notify POTRAZ within 24h → data subjects within 72h if high risk → post-mortem. *Breach register with deadline warnings built (docs/10 §3); deadlines still to confirm.*
+- [ ] Records of processing activities (ROPA). *Generated draft built (Privacy → Record of processing); needs DPO and counsel review.*
 - [ ] DPIA (data protection impact assessment) for scoring and statement analysis (high-risk profiling)
 
 ## B. Credit and lending regulation

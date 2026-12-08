@@ -15,6 +15,7 @@
 | 07 | [API SPEC](07-API-SPEC.md) | REST contract, sync protocol, webhooks |
 | 08 | [COMPLIANCE & SECURITY](08-COMPLIANCE-SECURITY-CHECKLIST.md) | POTRAZ/SI 155, RBZ, AML, OWASP checklist |
 | 09 | [FRAUD CHECKS](09-FRAUD-CHECKS.md) | Phase 1 rule-based fraud flags, review workflow, what is deliberately not built |
+| 10 | [DATA PROTECTION](10-DATA-PROTECTION.md) | Data subject requests, access export, breach register, record of processing, what erasure still needs |
 | — | [Runbooks](runbooks/) | [Deploy](runbooks/deploy.md), [backup and restore](runbooks/backup-restore.md), [incident response](runbooks/incident-response.md), [go-live](runbooks/go-live.md), payouts, repayments, collections, reporting |
 | — | [Training](training/) | One guide per role, with practice tasks |
 | — | [Security review](security/review-2026-10.md) | Pre-pilot review, findings and automated checks |

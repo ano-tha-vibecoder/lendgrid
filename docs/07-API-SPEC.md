@@ -238,6 +238,22 @@ GET    /o/{token}                 offer key-facts (amount, fees, APR, schedule)
 POST   /o/{token}/accept          {otp}
 ```
 
+### 2.13 Data protection (S17, `privacy.manage`; [10-DATA-PROTECTION](10-DATA-PROTECTION.md))
+```
+GET    /privacy/settings              {dsr_response_days, breach_regulator_hours, breach_subject_hours, dpo_user_id, dpo_name, licence_reference, licence_expires_on}
+PUT    /privacy/settings
+GET    /privacy/requests?status=&borrower_id=
+POST   /privacy/requests              {borrower_id, kind: access|rectification|objection|restriction|erasure, channel, received_on, details} → due_on from settings
+GET    /privacy/requests/{id}
+POST   /privacy/requests/{id}/export  access requests only, open only; also needs borrower.view_pii; full PII JSON, audited
+POST   /privacy/requests/{id}/close   {status: completed|refused, outcome}; erasure cannot be completed (ERASURE_NOT_AVAILABLE); access needs an export first
+GET    /privacy/breaches
+POST   /privacy/breaches              {title, description, detected_at, occurred_at?, data_categories[], affected_estimate?, severity, high_risk_to_people}
+GET    /privacy/breaches/{id}         includes regulator_due_at, people_due_at, warnings[]
+PATCH  /privacy/breaches/{id}         timestamps, root_cause, actions, close: true (needs contained_at + root_cause)
+GET    /privacy/ropa                  generated record of processing (draft for the DPO)
+```
+
 ## 3. Outbound webhooks (M2)
 Events: `application.decided`, `loan.disbursed`, `payment.received`, `loan.arrears_changed`, `loan.closed`.
 Headers: `X-LendGrid-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + body)>`. Retry with exponential backoff for 24h. Consumers must dedupe on `event.id`.
@@ -292,4 +308,4 @@ Scoring result (via `GET /applications/{id}/score-runs`):
 ```
 
 ## 5. Error codes (non-exhaustive)
-`TENANT_SUSPENDED`, `PERMISSION_DENIED`, `APPROVAL_LIMIT_EXCEEDED`, `MAKER_CHECKER_VIOLATION`, `CONSENT_MISSING`, `INVALID_STATE_TRANSITION`, `CURRENCY_MISMATCH`, `IDEMPOTENCY_CONFLICT`, `DUPLICATE_BORROWER`, `PRODUCT_NOT_ACTIVE`, `AMOUNT_OUT_OF_RANGE`, `DSR_CAP_EXCEEDED`, `PROVIDER_UNAVAILABLE`, `PAYMENT_ALREADY_ALLOCATED`, `LOAN_REPAID` (migration row repaid in full), `IMPORT_CONFLICT` (two imports raced), `FRAUD_CONFIRMED` (approval refused after a reviewer confirmed fraud).
+`TENANT_SUSPENDED`, `PERMISSION_DENIED`, `APPROVAL_LIMIT_EXCEEDED`, `MAKER_CHECKER_VIOLATION`, `CONSENT_MISSING`, `INVALID_STATE_TRANSITION`, `CURRENCY_MISMATCH`, `IDEMPOTENCY_CONFLICT`, `DUPLICATE_BORROWER`, `PRODUCT_NOT_ACTIVE`, `AMOUNT_OUT_OF_RANGE`, `DSR_CAP_EXCEEDED`, `PROVIDER_UNAVAILABLE`, `PAYMENT_ALREADY_ALLOCATED`, `LOAN_REPAID` (migration row repaid in full), `IMPORT_CONFLICT` (two imports raced), `FRAUD_CONFIRMED` (approval refused after a reviewer confirmed fraud), `ERASURE_NOT_AVAILABLE` (erasure requests cannot be completed until erasure is built).

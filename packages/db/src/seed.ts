@@ -9,6 +9,9 @@ import {
   applications,
   fraudChecks,
   fraudReviews,
+  privacySettings,
+  dataSubjectRequests,
+  breachIncidents,
   auditLog,
   borrowerGroups,
   borrowers,
@@ -82,6 +85,8 @@ export const SYSTEM_ROLES: Record<string, string[]> = {
     'loan.read', 'loan.disburse.create', 'loan.disburse.approve', 'payment.write', 'payment.link', 'payment.reverse.approve', 'report.read', 'report.export', 'product.read', 'ledger.read',
   ],
   Auditor: ['borrower.read', 'application.read', 'loan.read', 'report.read', 'report.export', 'audit.read', 'product.read', 'ledger.read'],
+  // Data protection officer (docs/10-DATA-PROTECTION.md): requests, access exports (full PII), breaches, record of processing.
+  'Data Protection Officer': ['privacy.manage', 'borrower.read', 'borrower.view_pii', 'application.read', 'loan.read', 'audit.read'],
 };
 
 /** Fixed ids so seeding is idempotent and tests can refer to the demo tenants. */
@@ -281,6 +286,19 @@ export async function seedDemoTenants(db: Db, password: string): Promise<void> {
       });
       await tx.insert(fraudReviews).values({
         id: newId(), tenantId: t.id, applicationId, fraudCheckId, outcome: 'cleared', note: 'Seed: phone belongs to a family member', reviewedBy: managerId,
+      });
+
+      // Data protection (0019): default deadlines, one closed access request and one closed breach drill per tenant.
+      await tx.insert(privacySettings).values({ tenantId: t.id, dpoUserId: adminId, updatedBy: adminId });
+      await tx.insert(dataSubjectRequests).values({
+        id: newId(), tenantId: t.id, borrowerId: traderId, kind: 'access', channel: 'branch', receivedOn: '2026-10-01', dueOn: '2026-10-31',
+        details: 'Seed: asked for a copy of her records', status: 'completed', outcome: 'Seed: export handed over at the branch', createdBy: managerId,
+        closedBy: adminId, closedAt: new Date('2026-10-03T10:00:00Z'),
+      });
+      await tx.insert(breachIncidents).values({
+        id: newId(), tenantId: t.id, title: 'Seed: breach drill', description: 'Seed: tabletop exercise, lost field phone (encrypted, wiped)',
+        detectedAt: new Date('2026-10-05T08:00:00Z'), severity: 'low', containedAt: new Date('2026-10-05T09:00:00Z'), dataCategories: ['contact'],
+        affectedEstimate: 0, rootCause: 'Seed: drill only', status: 'closed', closedAt: new Date('2026-10-05T12:00:00Z'), reportedBy: adminId, updatedBy: adminId,
       });
 
       // Chart of accounts in both currencies, an opening-float entry and its reversal.

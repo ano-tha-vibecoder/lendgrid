@@ -195,6 +195,15 @@ export class BorrowersService implements OnModuleInit {
     return { possibleDuplicate: r.riskFlags.includes('possible_duplicate'), phoneSharedBorrowerIds, nearbyBorrowerIds30d };
   }
 
+  /** Data subject counts for the record of processing (privacy module): erased borrowers are not counted. */
+  async countsIn(tx: Tx): Promise<{ total: number; active: number }> {
+    const [r] = await tx
+      .select({ total: sql<number>`count(*)::int`, active: sql<number>`count(*) FILTER (WHERE ${borrowers.status} = 'active')::int` })
+      .from(borrowers)
+      .where(ne(borrowers.status, 'erased'));
+    return { total: r?.total ?? 0, active: r?.active ?? 0 };
+  }
+
   /** Where to send the borrower an SMS (offers, OTP): the number and whether it has been verified by OTP. */
   async smsTarget(p: Principal, id: string): Promise<{ phoneE164: string | null; verified: boolean; displayName: string }> {
     return withTenant(this.db, p.tenantId, async (tx) => {

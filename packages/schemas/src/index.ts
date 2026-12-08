@@ -13,3 +13,4 @@ export * from './payments.js';
 export * from './collections.js';
 export * from './reporting.js';
 export * from './migration.js';
+export * from './privacy.js';

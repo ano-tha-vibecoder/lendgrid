@@ -27,6 +27,8 @@ This covers outages and personal-data breaches. Breach deadlines come from the C
 
 Don't wait for certainty before telling the MFI: send what you know and update it.
 
+Each MFI's DPO records the incident under **Privacy → Breaches** in LendGrid as soon as it is known. The register counts these deadlines from detection, warns when they are close or missed, and keeps the record once closed (`docs/10-DATA-PROTECTION.md` §3).
+
 ## Afterwards
 
 - A blameless post-mortem within 5 working days: timeline, root cause, what made it worse, and actions with owners.
