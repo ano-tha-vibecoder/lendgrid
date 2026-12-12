@@ -28,7 +28,7 @@
     "uuidv7": "^1.2.1"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.3.16",
+    "@electric-sql/pglite": "^0.6.1",
     "@lendgrid/config": "workspace:*"
   }
 }
