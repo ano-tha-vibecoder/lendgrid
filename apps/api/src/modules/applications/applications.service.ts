@@ -5,20 +5,24 @@ import { money, parse, toDecimalString } from '@lendgrid/money';
 import {
   APPLICATION_FORM_VERSION, DECLINE_REASONS, ScoreRunRequest, type ApplicationCreateRequest, type ApplicationDecisionRequest, type ApplicationDto,
   type ApplicationListQuery, type ApplicationPatchRequest, type FraudCheckDto, type FraudReportDto, type FraudReportQuery, type FraudReviewRequest, type FraudStatus, type ApplicationSignoffRequest, type ApplicationSummaryDto, type DeclineReason,
-  type DocumentReviewRequest, type ProductDto, type ReplayDto,
+  type DocumentReadingDto, type DocumentReviewRequest, type InstantDecisionDto, type ProductDto, READABLE_KINDS, type ReadableKind, type ReplayDto,
 } from '@lendgrid/schemas';
 import { addDays, addMonths } from '@lendgrid/loan-engine';
 import { DEFAULT_POLICY_RULES, ScorecardCurrencyError, scorecardLoan, type Facts, type PolicyRule } from '@lendgrid/scoring';
 import { AppError } from '../../common/app-error.js';
+import { CryptoService } from '../../common/crypto.service.js';
+import { DOCUMENT_READER, ReaderUnavailable, type DocumentReader } from '../../common/document-reader.js';
 import { todayInHarare } from '../../common/business-date.js';
 import { DB } from '../../common/database.js';
 import { AuditService, type RequestMeta } from '../audit/index.js';
 import { BorrowersService, ConsentsService } from '../borrowers/index.js';
-import { DecisioningService } from '../decisioning/index.js';
+import { DecisioningService, type ScoreRunDto } from '../decisioning/index.js';
 import { fileUsable, FilesService } from '../files/index.js';
-import { approvalLimit, userNames, type Principal } from '../identity/index.js';
+import { approvalLimit, hasPermission, userNames, type Principal } from '../identity/index.js';
 import { StatementsService } from '../statements/index.js';
 import { ProductsService } from '../products/index.js';
+import { buildReading, identifyingFields, readingHasMismatch, readingOtherBorrowers, type StoredReading } from './document-reading.js';
+import { INSTANT_DECISION_VERSION, instantDecision, type InstantOutcome } from './instant-decision.js';
 import { evaluateFraud, FRAUD_RULES_VERSION, NEARBY_DEGREES, sameFlags, type FraudCode, type FraudFacts, type FraudFlag, type FraudRelated } from './fraud-rules.js';
 
 type Row = typeof applications.$inferSelect;
@@ -35,6 +39,11 @@ const MAX_RELATED = 20;
 const fraudConfirmed = () =>
   new AppError(422, 'FRAUD_CONFIRMED', 'A reviewer confirmed fraud on this application', 'It cannot be approved. Decline it with the reason "suspected fraud".');
 
+const readingAad = (tenantId: string, documentId: string) => `${tenantId}|application_documents.reading_fields|${documentId}`;
+type DocRow = typeof applicationDocuments.$inferSelect;
+/** A reading counts while it belongs to the file on the checklist (or no file has been chosen yet). */
+const currentReading = (d: DocRow) => d.readingStatus !== null && (d.fileId === null || d.fileId === d.readingFileId);
+
 type FraudState = { check: typeof fraudChecks.$inferSelect | null; review: typeof fraudReviews.$inferSelect | null; confirmed: boolean };
 function fraudStatus(f: FraudState | undefined): FraudStatus {
   if (!f?.check) return f?.confirmed ? 'confirmed' : 'not_checked';
@@ -50,6 +59,16 @@ function policyDto(raw: unknown): NonNullable<ApplicationDto['score']>['policy']
   return {
     outcome: r.outcome,
     rules: r.results.map((x) => ({ ...x, reason_text: DECLINE_REASONS[x.reason as DeclineReason] ?? x.reason })),
+  };
+}
+
+function readingDto(d: DocRow, names: Map<string, string>): DocumentReadingDto | null {
+  if (!d.readingStatus || !d.readAt) return null;
+  const r = d.reading as Partial<StoredReading> | null;
+  return {
+    status: d.readingStatus, provider: r?.engine ?? 'unknown', stale: !currentReading(d),
+    checks: Array.isArray(r?.checks) ? r.checks : [], payslip: r?.payslip ?? null,
+    read_by: d.readBy ? (names.get(d.readBy) ?? null) : null, read_at: d.readAt.toISOString(),
   };
 }
 
@@ -80,6 +99,8 @@ export class ApplicationsService {
     private readonly products: ProductsService,
     private readonly decisioning: DecisioningService,
     private readonly statements: StatementsService,
+    private readonly crypto: CryptoService,
+    @Inject(DOCUMENT_READER) private readonly reader: DocumentReader,
   ) {}
 
   async create(p: Principal, body: ApplicationCreateRequest, meta: RequestMeta, opts: { id?: string; source?: 'field' | 'branch' } = {}): Promise<ApplicationDto & { replayed?: boolean }> {
@@ -184,6 +205,64 @@ export class ApplicationsService {
   }
 
   /**
+   * Reads an ID (front) or payslip on the checklist and compares it with the application (docs/11 §3). Only while
+   * verifying, never by the capturing officer. The reading helps the person checking the document: it never verifies,
+   * rejects or declines anything. The file is read into memory and sent to the reader, which keeps nothing; no copy of
+   * the image is made. The values read that identify the borrower are stored encrypted only, and never logged.
+   */
+  async readDocument(p: Principal, id: string, documentId: string, meta: RequestMeta): Promise<ApplicationDto> {
+    const { row, doc, file } = await withTenant(this.db, p.tenantId, async (tx) => {
+      const row = await this.load(tx, id);
+      if (row.state !== 'IN_VERIFICATION') throw invalidState(row, 'read documents for');
+      if (row.officerId === p.userId) throw makerChecker('check the documents');
+      const [doc] = await tx.select().from(applicationDocuments).where(and(eq(applicationDocuments.id, documentId), eq(applicationDocuments.applicationId, id)));
+      if (!doc) throw new AppError(404, 'NOT_FOUND', 'Document not found');
+      if (!(READABLE_KINDS as readonly string[]).includes(doc.kind)) {
+        throw new AppError(422, 'NOT_READABLE', `A ${doc.kind.replace('_', ' ')} cannot be read automatically`, 'Only the front of an ID and payslips can be read.');
+      }
+      const fileId = doc.fileId ?? (await this.latestFiles(tx, row.borrowerId)).get(doc.kind) ?? null;
+      if (!fileId) throw new AppError(422, 'NOT_READY', `No ${doc.kind.replace('_', ' ')} has been uploaded for this borrower`);
+      const file = (await this.files.listFor(tx, 'borrower', row.borrowerId)).find((f) => f.id === fileId);
+      if (!file) throw new AppError(422, 'NOT_READY', 'The file on the checklist is no longer available');
+      return { row, doc, file };
+    });
+    const kind = doc.kind as ReadableKind;
+    const bytes = await this.files.readUsable(p.tenantId, file.id, { type: 'borrower', id: row.borrowerId, kind, mime: file.mime });
+    let result;
+    try {
+      result = await this.reader.read(bytes, file.mime, kind);
+    } catch (err) {
+      if (err instanceof ReaderUnavailable) {
+        throw new AppError(503, 'DOCUMENT_READER_UNAVAILABLE', 'Document reading is unavailable right now', 'Check the document by eye, or try again in a few minutes.');
+      }
+      throw err;
+    }
+    const identifying = identifyingFields(result);
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      const current = await this.load(tx, id, true);
+      if (current.state !== 'IN_VERIFICATION') throw invalidState(current, 'read documents for');
+      const match = await this.borrowers.documentMatchIn(tx, p.tenantId, row.borrowerId, {
+        fullName: identifying.full_name, nationalId: identifying.national_id, dateOfBirth: identifying.date_of_birth,
+      });
+      const reading = buildReading(kind, result, match, row.data as { employer?: string; net_monthly_income?: string }, row.currency);
+      await tx
+        .update(applicationDocuments)
+        .set({
+          readingStatus: result.status, reading, readingFileId: file.id, readBy: p.userId, readAt: new Date(),
+          readingFieldsEnc: this.crypto.encrypt(new TextEncoder().encode(JSON.stringify(identifying)), readingAad(p.tenantId, doc.id)),
+        })
+        .where(eq(applicationDocuments.id, doc.id));
+      // The file was processed and identifying values were read from it (CLAUDE.md rule 7); names the kind, never values.
+      await this.audit.logPiiAccess(tx, { tenantId: p.tenantId, actorId: p.userId, entityType: 'file', entityId: file.id, fields: [kind], meta });
+      await this.record(tx, p, 'application.document.read', id, meta, {
+        kind, status: result.status, engine: result.engine, checks: reading.checks.map((c) => `${c.field}:${c.result}`),
+      });
+      await this.runFraudCheckIn(tx, p, current, 'document', meta);
+    });
+    return this.get(p, id);
+  }
+
+  /**
    * IN_VERIFICATION → IN_REVIEW: every document verified and the borrower's KYC verified; then scores the application on the
    * server. Consent for bureau data comes from the borrower's consent records, never from the client (CLAUDE.md rule 8).
    */
@@ -202,7 +281,61 @@ export class ApplicationsService {
       await tx.update(applications).set({ state: 'IN_REVIEW', verifiedAt: new Date(), scoreRunId: run.id }).where(eq(applications.id, id));
       await this.record(tx, p, 'application.verification.complete', id, meta, { score_run_id: run.id, recommendation: run.recommendation });
     });
+    await this.applyInstantDecision(p, row, run, meta);
     return this.get(p, id);
+  }
+
+  /**
+   * The product's instant-decision rule (docs/11 §1), applied once, right after verification completed. An approval or
+   * decline goes through decide() as the person who completed verification, so every existing guard (maker-checker,
+   * approval limit, confirmed fraud, override rules, database checks) still applies; if any of them refuses, the
+   * application simply stays in review for a person. The outcome and its reasons are stored on the application.
+   */
+  private async applyInstantDecision(p: Principal, row: Row, run: ScoreRunDto, meta: RequestMeta): Promise<void> {
+    const product = await this.products.get(p, row.productId);
+    const config = product.policy.instant_decision;
+    if (!config || (!config.approve && !config.decline_on_policy)) return;
+    const { fraud, docs, limit } = await withTenant(this.db, p.tenantId, async (tx) => ({
+      fraud: (await this.fraudStates(tx, [row.id])).get(row.id),
+      docs: await tx.select().from(applicationDocuments).where(eq(applicationDocuments.applicationId, row.id)),
+      limit: await approvalLimit(tx, p, 'application.approve', row.currency),
+    }));
+    const policy = run.result.policy as StoredPolicyResult | undefined;
+    const issues = (run.result.input_issues as { level: string }[] | undefined) ?? [];
+    let result: InstantOutcome = instantDecision(config, {
+      currency: row.currency,
+      requestedMinor: row.requestedAmountMinor,
+      maxAmountMinor: config.approve ? parse(config.approve.max_amount, product.currency).amountMinor : null,
+      run: {
+        score: run.score, recommendation: run.recommendation, limitMinor: BigInt(Math.round(run.limit * 100)),
+        inputErrors: issues.filter((i) => i.level === 'error').length,
+        policyDeclines: (policy?.results ?? []).filter((r) => r.fired && r.outcome === 'decline').map((r) => ({ id: r.id, reason: r.reason })),
+      },
+      fraud: fraudStatus(fraud),
+      documentMismatches: docs.filter((d) => currentReading(d) && readingHasMismatch(d.reading)).length,
+      decider: {
+        canDecide: hasPermission(p, 'application.decide'),
+        withinApprovalLimit: limit === 'unlimited' || (limit !== null && row.requestedAmountMinor <= limit),
+      },
+    });
+    let applied = false;
+    if (result.outcome !== 'manual') {
+      const note = `Instant decision (${INSTANT_DECISION_VERSION}): ${result.reasons.join(' ')}`.slice(0, 2000);
+      try {
+        await this.decide(p, row.id, result.outcome === 'approve'
+          ? { decision: 'approve', decline_reasons: [], override_reason_category: null, note }
+          : { decision: 'decline', decline_reasons: result.declineReasons, override_reason_category: null, note }, meta);
+        applied = true;
+      } catch (err) {
+        if (!(err instanceof AppError)) throw err;
+        result = { outcome: 'manual', reasons: [`Could not ${result.outcome} automatically: ${err.message}.`] };
+      }
+    }
+    const stored = { version: INSTANT_DECISION_VERSION, outcome: result.outcome, applied, reasons: result.reasons, at: new Date().toISOString() };
+    await withTenant(this.db, p.tenantId, async (tx) => {
+      await tx.update(applications).set({ instantDecision: stored }).where(eq(applications.id, row.id));
+      await this.record(tx, p, 'application.instant_decision', row.id, meta, { version: stored.version, outcome: stored.outcome, applied });
+    });
   }
 
   /** Approve, decline or refer. Approvals respect the decider's approval limit; overrides follow the decisioning rules. */
@@ -349,7 +482,7 @@ export class ApplicationsService {
     }));
     const [summary] = await this.summaries(p, [row]);
     const fraud = (await withTenant(this.db, p.tenantId, (tx) => this.fraudStates(tx, [id]))).get(id);
-    const names = await withTenant(this.db, p.tenantId, (tx) => userNames(tx, [row.decidedBy, ...docs.map((d) => d.verifiedBy), fraud?.review?.reviewedBy ?? null]));
+    const names = await withTenant(this.db, p.tenantId, (tx) => userNames(tx, [row.decidedBy, ...docs.map((d) => d.verifiedBy), ...docs.map((d) => d.readBy), fraud?.review?.reviewedBy ?? null]));
     const run = row.scoreRunId ? await this.decisioning.scoreRunSummary(p, row.scoreRunId) : null;
     const decision = row.decisionId ? await this.decisioning.getDecision(p, row.decisionId) : null;
     const dec = (minor: bigint | null) => (minor === null ? null : toDecimalString(money(minor, row.currency)));
@@ -365,6 +498,7 @@ export class ApplicationsService {
       documents: docs.map((d) => ({
         id: d.id, kind: d.kind, file_id: d.fileId, status: d.status, note: d.note, verified_by: d.verifiedBy ? (names.get(d.verifiedBy) ?? null) : null,
         verified_at: d.verifiedAt?.toISOString() ?? null,
+        reading: readingDto(d, names),
       })),
       score: run
         ? {
@@ -385,6 +519,7 @@ export class ApplicationsService {
             is_override: decision?.is_override ?? false, needs_signoff: decision?.status === 'awaiting sign-off',
           }
         : null,
+      instant_decision: (row.instantDecision as InstantDecisionDto | null) ?? null,
       fraud: {
         status: fraudStatus(fraud),
         check_id: fraud?.check?.id ?? null,
@@ -495,7 +630,7 @@ export class ApplicationsService {
    * Gathers the facts inside the caller's transaction (tenant data only, ids only), evaluates the fixed rules and stores
    * the check. If the latest check fired the same rules, it is kept (with any review) instead of asking for a new review.
    */
-  private async runFraudCheckIn(tx: Tx, p: Principal, row: Row, trigger: 'submit' | 'verification' | 'manual', meta: RequestMeta): Promise<void> {
+  private async runFraudCheckIn(tx: Tx, p: Principal, row: Row, trigger: 'submit' | 'verification' | 'manual' | 'document', meta: RequestMeta): Promise<void> {
     const signals = await this.borrowers.fraudSignalsIn(tx, row.borrowerId, NEARBY_DEGREES);
     const group = [row.borrowerId, ...signals.phoneSharedBorrowerIds];
     const since = new Date(Date.now() - 30 * 86_400_000);
@@ -513,6 +648,8 @@ export class ApplicationsService {
       .innerJoin(applications, eq(applications.id, fraudReviews.applicationId))
       .where(and(eq(fraudReviews.outcome, 'confirmed'), inArray(applications.borrowerId, group), ne(applications.id, row.id)));
 
+    const docs = await tx.select().from(applicationDocuments).where(eq(applicationDocuments.applicationId, row.id));
+    const docOthers = [...new Set(docs.filter(currentReading).flatMap((d) => readingOtherBorrowers(d.reading)))];
     const facts: FraudFacts = {
       prior_confirmed_fraud: confirmed.length,
       open_applications_other: open.length,
@@ -520,6 +657,8 @@ export class ApplicationsService {
       possible_duplicate: signals.possibleDuplicate,
       phone_group_applications_30d: recent.length + (recent.some((r) => r.id === row.id) ? 0 : 1),
       nearby_borrowers_30d: signals.nearbyBorrowerIds30d?.length ?? null,
+      document_id_other_borrowers: docOthers.length,
+      document_mismatches: docs.filter((d) => currentReading(d) && readingHasMismatch(d.reading)).length,
     };
     const ids = (xs: { id: string }[]) => xs.map((x) => x.id).filter((x) => x !== row.id).slice(0, MAX_RELATED);
     const related: Partial<Record<FraudCode, FraudRelated>> = {
@@ -528,6 +667,7 @@ export class ApplicationsService {
       SHARED_PHONE: { borrower_ids: signals.phoneSharedBorrowerIds.slice(0, MAX_RELATED), application_ids: [] },
       PHONE_VELOCITY: { borrower_ids: [], application_ids: ids(recent) },
       LOCATION_CLUSTER: { borrower_ids: (signals.nearbyBorrowerIds30d ?? []).slice(0, MAX_RELATED), application_ids: [] },
+      DOCUMENT_ID_OTHER_BORROWER: { borrower_ids: docOthers.slice(0, MAX_RELATED), application_ids: [] },
     };
     const result = evaluateFraud(facts, related);
 

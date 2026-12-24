@@ -79,6 +79,13 @@ cd apps/field && EXPO_PUBLIC_API_URL=http://10.0.2.2:3000 npx expo run:android  
 - A re-run that fires the same rules (same version) stores nothing, so an existing review stays valid.
 - Role permissions changed in S16 (`fraud.review` for Branch Manager and Credit Analyst): delete `.data/pglite` to pick them up.
 
+## Instant decision and document reading conventions (docs/11)
+- `instantDecision` is pure and reads only `InstantDecisionFacts`; change a condition → bump `INSTANT_DECISION_VERSION`. It never declines on the score alone or on fraud or document results, and it decides through `decide()` as the verifier, so maker-checker, approval limits and overrides apply unchanged.
+- It is rules on the scorecard result. Do not call it, or the scorecard, AI or ML in code, UI or docs.
+- Document readers implement `DocumentReader` (`common/document-reader.ts`) and return `DocumentReadResult`. Bytes stay in memory: never write an ID image to disk or a temp file, never log a value read.
+- Identifying values read (name, ID number, date of birth) are stored only in `reading_fields_enc`; the plain `reading` holds check results and payslip figures. Compare ID numbers by blind index (`BorrowersService.documentMatchIn`). Change a comparison → bump `READING_VERSION`.
+- A reading is a prompt for the officer: it never verifies or rejects a document and never declines an application.
+
 ## Privacy conventions
 - The privacy module reads borrower data only through other modules' public services (`BorrowersService.get(…, reveal=true)` logs the PII read). It owns only its three tables.
 - Deadlines (request response days, breach hours) are tenant settings, never constants: they are unconfirmed legal values.

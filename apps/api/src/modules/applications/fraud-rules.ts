@@ -8,7 +8,7 @@
  * Bump FRAUD_RULES_VERSION whenever a rule or threshold changes; the version is stored with every check.
  */
 
-export const FRAUD_RULES_VERSION = 'fraud-1.0';
+export const FRAUD_RULES_VERSION = 'fraud-1.1';
 
 /** Thresholds are starting guesses, not calibrated numbers. Tune them with design partners once reviews pile up. */
 export const FRAUD_THRESHOLDS = {
@@ -34,6 +34,13 @@ export type FraudFacts = {
   phone_group_applications_30d: number;
   /** Other borrowers captured near this borrower's GPS point in the last 30 days; null when no location was captured. */
   nearby_borrowers_30d: number | null;
+  /**
+   * fraud-1.1: other borrowers already registered with the ID number read from this application's ID document (blind
+   * index match). 0 when no document was read.
+   */
+  document_id_other_borrowers: number;
+  /** fraud-1.1: checklist documents whose reading did not match the application (name, ID number or date of birth). */
+  document_mismatches: number;
 };
 
 /** Non-PII ids a reviewer can follow (the borrower and application pages apply their own permissions and masking). */
@@ -41,6 +48,7 @@ export type FraudRelated = { borrower_ids: string[]; application_ids: string[] }
 
 export const FRAUD_CODES = [
   'PRIOR_CONFIRMED_FRAUD', 'OPEN_APPLICATION', 'SHARED_PHONE', 'POSSIBLE_DUPLICATE', 'PHONE_VELOCITY', 'LOCATION_CLUSTER',
+  'DOCUMENT_ID_OTHER_BORROWER', 'DOCUMENT_MISMATCH',
 ] as const;
 export type FraudCode = (typeof FRAUD_CODES)[number];
 
@@ -75,6 +83,13 @@ export function evaluateFraud(f: FraudFacts, related: Partial<Record<FraudCode, 
   }
   if (f.nearby_borrowers_30d !== null && f.nearby_borrowers_30d >= FRAUD_THRESHOLDS.nearbyBorrowers30d) {
     add('LOCATION_CLUSTER', 'medium', `${plural(f.nearby_borrowers_30d, 'other borrower')} captured within about 30 m in 30 days. Normal at a market; check that each person is real.`);
+  }
+
+  if (f.document_id_other_borrowers > 0) {
+    add('DOCUMENT_ID_OTHER_BORROWER', 'high', `The ID number on the uploaded ID is already registered to ${plural(f.document_id_other_borrowers, 'other borrower')}.`);
+  }
+  if (f.document_mismatches > 0) {
+    add('DOCUMENT_MISMATCH', 'medium', `${plural(f.document_mismatches, 'document')} did not match the application when read. Compare them with the borrower in person.`);
   }
 
   flags.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'high' ? -1 : 1));

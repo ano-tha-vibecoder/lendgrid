@@ -51,12 +51,34 @@ export const PolicyRuleSchema = z.object({
 });
 export type PolicyRuleInput = z.infer<typeof PolicyRuleSchema>;
 
+/**
+ * Instant decisions (docs/11-INSTANT-DECISIONS-AND-DOCUMENTS.md): a fixed rule, applied when verification completes, that
+ * approves small, clean applications at once and can decline clear policy failures. It is rules, not a model. Each
+ * lender sets its own limits on the product; changing them means a new product version, like any other term.
+ */
+export const InstantDecisionPolicy = z.object({
+  /** Approve at once when every condition holds; null or absent: never approve instantly. */
+  approve: z
+    .object({
+      /** Largest requested amount that can be approved instantly, in the product's currency. */
+      max_amount: Decimal,
+      /** Lowest scorecard score (300–850) that can be approved instantly. */
+      min_score: z.number().int().min(300).max(850),
+    })
+    .nullable()
+    .default(null),
+  /** Decline at once when a credit policy rule with outcome "decline" fired. Scorecard-only declines always go to a person. */
+  decline_on_policy: z.boolean().default(false),
+});
+export type InstantDecisionPolicy = z.infer<typeof InstantDecisionPolicy>;
+
 export const ProductPolicy = z.object({
   dsr_cap_bps: z.number().int().min(0).max(10_000).optional(),
   max_concurrent_loans: z.number().int().min(1).max(10).optional(),
   min_age: z.number().int().min(16).max(100).optional(),
   required_documents: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   rules: z.array(PolicyRuleSchema).max(20).optional(),
+  instant_decision: InstantDecisionPolicy.optional(),
 });
 
 const DEFAULT_ORDER = ['penalty', 'fee', 'interest', 'principal'] as const;

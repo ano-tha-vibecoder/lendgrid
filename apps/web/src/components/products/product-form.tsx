@@ -52,6 +52,12 @@ interface FormState {
   dsr_cap_pct: string;
   max_concurrent_loans: string;
   rules: RuleDraft[];
+  /** Kept as loaded: the form has no checklist editor yet, and saving must not drop it. */
+  required_documents: string[] | undefined;
+  instant_approve_on: boolean;
+  instant_max_amount: string;
+  instant_min_score: string;
+  instant_decline_on_policy: boolean;
   allocation_order: Terms['allocation_order'];
   scorecard_version: string | null;
 }
@@ -72,6 +78,7 @@ function fromProduct(p?: ProductDto): FormState {
       min_term: '', max_term: '', term_unit: 'week', repayment_frequency: 'weekly', interest_method: 'flat', rate_pct: '',
       interest_rate_period: 'month', grace_periods: '0', fees: [], penalty_on: false, penalty_type: 'percent_of_arrears', penalty_value: '',
       penalty_per: 'month', penalty_grace_days: '3', penalty_cap_pct: '100', dsr_cap_pct: '50', max_concurrent_loans: '1', rules: [],
+      required_documents: undefined, instant_approve_on: false, instant_max_amount: '', instant_min_score: '650', instant_decline_on_policy: false,
       allocation_order: ['penalty', 'fee', 'interest', 'principal'], scorecard_version: null,
     };
   }
@@ -87,6 +94,9 @@ function fromProduct(p?: ProductDto): FormState {
     penalty_grace_days: String(pen?.grace_days ?? 3), penalty_cap_pct: pen?.cap_bps_of_principal != null ? bpsToPct(pen.cap_bps_of_principal) : '',
     dsr_cap_pct: p.policy.dsr_cap_bps != null ? bpsToPct(p.policy.dsr_cap_bps) : '', max_concurrent_loans: p.policy.max_concurrent_loans != null ? String(p.policy.max_concurrent_loans) : '',
     rules: (p.policy.rules ?? []).map((r) => ({ ...r })),
+    required_documents: p.policy.required_documents,
+    instant_approve_on: !!p.policy.instant_decision?.approve, instant_max_amount: p.policy.instant_decision?.approve?.max_amount ?? '',
+    instant_min_score: String(p.policy.instant_decision?.approve?.min_score ?? 650), instant_decline_on_policy: p.policy.instant_decision?.decline_on_policy ?? false,
     allocation_order: p.allocation_order, scorecard_version: p.scorecard_version,
   };
 }
@@ -113,6 +123,15 @@ function toTerms(f: FormState): unknown {
       ...(f.dsr_cap_pct.trim() ? { dsr_cap_bps: pctToBps(f.dsr_cap_pct) } : {}),
       ...(f.max_concurrent_loans.trim() ? { max_concurrent_loans: int(f.max_concurrent_loans) } : {}),
       ...(f.rules.length ? { rules: f.rules.map((r) => ({ ...r, id: r.id.trim(), when: r.when.trim() })) } : {}),
+      ...(f.required_documents ? { required_documents: f.required_documents } : {}),
+      ...(f.instant_approve_on || f.instant_decline_on_policy
+        ? {
+            instant_decision: {
+              approve: f.instant_approve_on ? { max_amount: f.instant_max_amount.trim(), min_score: int(f.instant_min_score) } : null,
+              decline_on_policy: f.instant_decline_on_policy,
+            },
+          }
+        : {}),
     },
   };
 }
@@ -124,6 +143,7 @@ function fieldFor(path: string): string {
   if (path.startsWith('penalty')) return 'penalty';
   const rule = /^policy\.rules\.(\d+)/.exec(path);
   if (rule) return `rules.${rule[1]}`;
+  if (path.startsWith('policy.instant_decision')) return 'instant_decision';
   if (path.startsWith('policy')) return 'policy';
   return path.split('.')[0]!;
 }
@@ -278,6 +298,26 @@ export function ProductForm({ initial, submitLabel, onSubmit }: Props) {
         </Grid>
         <FieldError message={errors.policy} />
         <p className="mt-3 text-xs text-muted">Payments are applied in this order: {f.allocation_order.join(' → ')}.</p>
+      </Section>
+
+      <Section title="Instant decisions">
+        <p className="mb-3 text-sm text-muted">
+          Applied once when verification is completed, using the scorecard result. Anything outside these settings, any fraud flag and any document
+          mismatch goes to a person as usual.
+        </p>
+        <label className="flex items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" checked={f.instant_approve_on} onChange={(e) => set('instant_approve_on', e.target.checked)} /> Approve small, clean applications at once
+        </label>
+        {f.instant_approve_on ? (
+          <Grid>
+            <Text label={`Up to (${f.currency})`} value={f.instant_max_amount} onChange={(v) => set('instant_max_amount', v)} error={errors.instant_decision} inputMode="decimal" />
+            <Text label="Minimum score (300–850)" value={f.instant_min_score} onChange={(v) => set('instant_min_score', v)} inputMode="numeric" />
+          </Grid>
+        ) : null}
+        <label className="mt-3 flex items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" checked={f.instant_decline_on_policy} onChange={(e) => set('instant_decline_on_policy', e.target.checked)} /> Decline at once when a credit policy rule says decline
+        </label>
+        <p className="mt-1 text-xs text-muted">Never for suspected fraud, and never on the score alone.</p>
       </Section>
 
       <Section

@@ -18,6 +18,7 @@ import { AuditService, type RequestMeta } from '../audit/index.js';
 import { fileDto, FilesService } from '../files/index.js';
 import { hasPermission, userNames, type Principal } from '../identity/index.js';
 import { ConsentsService } from './consents.service.js';
+import { canonicalNationalId, compareDates, compareNames, type FieldResult } from './document-compare.js';
 import { formatNationalId, maskNationalId, maskPhone, nameKey } from './pii.js';
 
 type Row = typeof borrowers.$inferSelect;
@@ -193,6 +194,33 @@ export class BorrowersService implements OnModuleInit {
       ).map((x) => x.id);
     }
     return { possibleDuplicate: r.riskFlags.includes('possible_duplicate'), phoneSharedBorrowerIds, nearbyBorrowerIds30d };
+  }
+
+  /**
+   * Compares fields read from a document with this borrower (applications module, docs/11 §3), inside the caller's
+   * transaction. The stored national ID is never decrypted: the number read is compared by blind index, which also finds
+   * other borrowers already registered with it. Returns results and ids only, never the values.
+   */
+  async documentMatchIn(tx: Tx, tenantId: string, id: string, read: { fullName: string | null; nationalId: string | null; dateOfBirth: string | null }): Promise<{
+    name: FieldResult; nationalId: FieldResult; dateOfBirth: FieldResult; nationalIdOtherBorrowerIds: string[];
+  }> {
+    const r = await this.load(tx, id);
+    const canonical = canonicalNationalId(read.nationalId);
+    let nationalId: FieldResult = 'not_found';
+    let nationalIdOtherBorrowerIds: string[] = [];
+    if (canonical) {
+      const bidx = this.crypto.blindIndex(tenantId, 'national_id', canonical);
+      nationalId = r.nationalIdBidx ? (Buffer.from(r.nationalIdBidx).equals(Buffer.from(bidx)) ? 'match' : 'mismatch') : 'not_compared';
+      nationalIdOtherBorrowerIds = (
+        await tx.select({ id: borrowers.id }).from(borrowers).where(and(eq(borrowers.nationalIdBidx, Buffer.from(bidx)), ne(borrowers.status, 'erased'), ne(borrowers.id, id)))
+      ).map((x) => x.id);
+    }
+    return {
+      name: r.type === 'individual' ? compareNames({ firstName: r.firstName, lastName: r.lastName }, read.fullName) : 'not_compared',
+      nationalId,
+      dateOfBirth: compareDates(r.dateOfBirth, read.dateOfBirth),
+      nationalIdOtherBorrowerIds,
+    };
   }
 
   /** Data subject counts for the record of processing (privacy module): erased borrowers are not counted. */

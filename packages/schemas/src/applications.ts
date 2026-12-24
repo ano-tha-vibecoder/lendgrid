@@ -9,7 +9,15 @@ export { DECLINE_REASONS, DeclineReasonCode, type DeclineReason } from './declin
  * Form answers for scoring (form_version "trader-v1"): the scorecard's applicant inputs, minus what the
  * server fills in from the borrower and product (name, location, amount, term, rate, fee).
  */
-export const ApplicationForm = ApplicantInput.omit({ name: true, loc: true, amount: true, term: true, rate: true, fee: true });
+export const ApplicationForm = ApplicantInput.omit({ name: true, loc: true, amount: true, term: true, rate: true, fee: true }).extend({
+  /**
+   * Salaried applicants only, optional and not scored (the scorecard ignores them): compared with a payslip when one is
+   * read (docs/11-INSTANT-DECISIONS-AND-DOCUMENTS.md §3).
+   */
+  employer: z.string().trim().max(160).optional(),
+  /** Take-home pay per month as the applicant states it, in the application's currency. */
+  net_monthly_income: Decimal.optional(),
+});
 export type ApplicationForm = z.infer<typeof ApplicationForm>;
 export const APPLICATION_FORM_VERSION = 'trader-v1';
 
@@ -136,6 +144,28 @@ export interface ReplayDto {
   diffs: string[];
 }
 
+/** One comparison between a field read from a document and the application (docs/11 §3). Never holds the values themselves. */
+export interface DocumentCheckDto {
+  field: 'name' | 'national_id' | 'date_of_birth' | 'employer' | 'income';
+  result: 'match' | 'mismatch' | 'not_found' | 'not_compared';
+  message: string;
+}
+
+/**
+ * What document reading found on a checklist document. A reading only helps the person checking the document: it
+ * never verifies, rejects or declines anything. `stale`: a newer file was attached after this reading.
+ */
+export interface DocumentReadingDto {
+  status: 'read' | 'unreadable' | 'unsupported';
+  provider: string;
+  stale: boolean;
+  checks: DocumentCheckDto[];
+  /** Payslip values that are not identifying, shown for the officer to judge (salaried income is not scored yet). */
+  payslip: { employer: string | null; net_pay: string | null; gross_pay: string | null; pay_date: string | null; currency: string | null } | null;
+  read_by: string | null;
+  read_at: string;
+}
+
 export interface ApplicationDocumentDto {
   id: string;
   kind: string;
@@ -144,6 +174,18 @@ export interface ApplicationDocumentDto {
   note: string;
   verified_by: string | null;
   verified_at: string | null;
+  /** Latest reading of this document (ID and payslip only); null when never read. */
+  reading: DocumentReadingDto | null;
+}
+
+/** What the product's instant-decision rule concluded when verification completed (docs/11 §1). */
+export interface InstantDecisionDto {
+  version: string;
+  outcome: 'approve' | 'decline' | 'manual';
+  /** True when the approval or decline was recorded; false when it went to a person. */
+  applied: boolean;
+  reasons: string[];
+  at: string;
 }
 
 export interface ApplicationSummaryDto {
@@ -199,6 +241,8 @@ export interface ApplicationDto extends ApplicationSummaryDto {
     is_override: boolean;
     needs_signoff: boolean;
   } | null;
+  /** Null when the product has no instant-decision rule or verification has not completed. */
+  instant_decision: InstantDecisionDto | null;
   /** Latest fraud check and its review. */
   fraud: FraudCheckDto;
   /** Things that must happen before the next step, in plain words (empty when ready). */

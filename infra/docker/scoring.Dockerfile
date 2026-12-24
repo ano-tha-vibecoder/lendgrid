@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# Statement extraction service (services/scoring). Stateless: no database, no outbound calls.
+# Statement and document reading service (services/scoring). Stateless: no database, no outbound calls.
 # Build from the repo root: docker build -f infra/docker/scoring.Dockerfile -t lendgrid-scoring .
 FROM python:3.12-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.12 /uv /bin/uv
@@ -11,6 +11,8 @@ COPY services/scoring/src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
 
 FROM python:3.12-slim
+# Tesseract reads photographed IDs and payslips (docs/11 §3). Images go in on stdin, so nothing is written to disk.
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 scoring
 WORKDIR /app
 COPY --from=build --chown=scoring /app /app
