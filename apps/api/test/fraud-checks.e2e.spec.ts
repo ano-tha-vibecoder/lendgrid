@@ -223,13 +223,14 @@ describe('confirmed fraud', () => {
 });
 
 describe('fraud rule report', () => {
-  type Rule = { code: string; fired: number; cleared: number; confirmed: number; pending: number; confirm_rate_bp: number | null; median_hours_to_review: number | null };
+  type Rule = { rules_version: string; code: string; fired: number; cleared: number; confirmed: number; pending: number; confirm_rate_bp: number | null; median_hours_to_review: number | null };
 
   it('counts fires, clears, confirms and pending per rule (the scenarios above plus the seed)', async () => {
     const r = await request(http).get('/v1/applications/fraud-report').set(as('manager')).expect(200);
-    const rule = (code: string) => (r.body.rules as Rule[]).find((x) => x.code === code);
-    // Seed check (cleared) + Kuda (cleared).
-    expect(rule('SHARED_PHONE')).toMatchObject({ fired: 2, cleared: 2, confirmed: 0, pending: 0, confirm_rate_bp: 0 });
+    const rule = (code: string, version = 'fraud-1.1') => (r.body.rules as Rule[]).find((x) => x.code === code && x.rules_version === version);
+    // Counted per rules version: the seed check was made under fraud-1.0, Kuda's under the current rules. Both cleared.
+    expect(rule('SHARED_PHONE', 'fraud-1.0')).toMatchObject({ fired: 1, cleared: 1, confirmed: 0, pending: 0, confirm_rate_bp: 0 });
+    expect(rule('SHARED_PHONE')).toMatchObject({ fired: 1, cleared: 1, confirmed: 0, pending: 0, confirm_rate_bp: 0 });
     // Simba's second application (confirmed) and third (still waiting).
     expect(rule('OPEN_APPLICATION')).toMatchObject({ fired: 2, confirmed: 1, pending: 1, confirm_rate_bp: 10_000 });
     expect(rule('PRIOR_CONFIRMED_FRAUD')).toMatchObject({ fired: 1, pending: 1, confirm_rate_bp: null, median_hours_to_review: null });

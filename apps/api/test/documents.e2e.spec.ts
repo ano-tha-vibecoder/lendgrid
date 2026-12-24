@@ -192,10 +192,10 @@ describe('document reading', () => {
     expect(res.body.fraud.flags.map((f: { code: string }) => f.code)).toEqual(expect.arrayContaining(['DOCUMENT_ID_OTHER_BORROWER', 'DOCUMENT_MISMATCH']));
   });
 
-  it('is for the checker only, for readable kinds only, and an outage stores nothing', async () => {
+  it('is for staff who verify only, for readable kinds only, and an outage stores nothing', async () => {
     const { borrowerId } = await borrower();
     const a = await inVerification(borrowerId);
-    expect((await read(a.id, a.doc('id_front'), 'officer').expect(403)).body.code).toBe('MAKER_CHECKER');
+    expect((await read(a.id, a.doc('id_front'), 'officer').expect(403)).body.code).toBe('PERMISSION_DENIED');
     expect((await read(a.id, a.doc('stall_photo')).expect(422)).body.code).toBe('NOT_READABLE');
     down = true;
     expect((await read(a.id, a.doc('id_front')).expect(503)).body.code).toBe('DOCUMENT_READER_UNAVAILABLE');
