@@ -22,7 +22,7 @@ export interface InstantDecisionFacts {
     limitMinor: bigint;
     inputErrors: number;
     /** Fired policy rules with outcome "decline", with their reason codes. */
-    policyDeclines: { id: string; reason: string }[];
+    policyDeclines: readonly { id: string; reason: string }[];
   };
   fraud: FraudStatus;
   /** Checklist documents whose reading found something that does not match the application. */
