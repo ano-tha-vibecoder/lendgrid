@@ -1,6 +1,6 @@
 # 09 Fraud checks (Phase 1: rules)
 
-*Status: built (S16), rules version `fraud-1.0`. Thresholds are starting guesses, not calibrated values.*
+*Status: built (S16), rules version `fraud-1.1` (adds the two document rules, see docs/11). Thresholds are starting guesses, not calibrated values.*
 
 ## 1. Why rules, not a model
 LendGrid has no record of confirmed fraud yet. A model trained without confirmed cases would only be guessing. Phase 1 uses fixed rules that **flag** an application for a person to look at. They never decline anything on their own. Each review (cleared or confirmed) becomes the labelled data a Phase 2 model would need. As a rough estimate, not a measured figure, that means several hundred confirmed outcomes per lender before a model is likely to beat these rules.
@@ -16,6 +16,10 @@ All facts come from **this tenant's own data**. Nothing is shared between lender
 | `POSSIBLE_DUPLICATE` | at capture, the phone or name + date of birth matched another borrower | medium | common names |
 | `PHONE_VELOCITY` | 3 or more applications in 30 days from borrowers using this phone | medium | a group loan captured on one day |
 | `LOCATION_CLUSTER` | 5 or more other borrowers captured within about 30 m in 30 days | medium | a market or vending site. **Expect false alarms here.** The rule targets ghost borrowers created in one place (e.g. the branch office) |
+| `DOCUMENT_ID_OTHER_BORROWER` | the ID number read from the uploaded ID is already registered to another borrower (blind index match) | high | the reader misread a digit; compare the ID card with both records |
+| `DOCUMENT_MISMATCH` | a document reading did not match the application: name, ID number, date of birth, employer or income (docs/11 §3) | medium | a misread photo, a married name, a payslip that prints only initials, or a new job |
+
+The same national ID on two borrowers cannot be captured: the ID number is unique per lender at capture (blind index). `DOCUMENT_ID_OTHER_BORROWER` covers the case capture cannot see, an applicant who uploads someone else's ID.
 
 Rules live in `apps/api/src/modules/applications/fraud-rules.ts` (pure functions, unit- and property-tested). Changing a rule or threshold means bumping `FRAUD_RULES_VERSION`.
 
@@ -25,6 +29,8 @@ Rules live in `apps/api/src/modules/applications/fraud-rules.ts` (pure functions
 - **On demand**: `POST /applications/{id}/fraud-checks` (`application.verify`).
 
 A check that fires the **same rules** as the latest one is not stored again, so an existing review stays valid. When the set of fired rules changes, a new check is stored and needs its own review.
+
+Reading a document (docs/11 §3) also runs the check again, so a mismatch found while verifying shows up straight away. Because `fraud-1.1` is a new rules version, the first check on an application after the upgrade is stored again even when it fires the same rules; if it is flagged, it needs a fresh review.
 
 ## 4. Review
 - A flagged check blocks *verification complete* until it is reviewed.

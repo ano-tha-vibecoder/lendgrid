@@ -13,6 +13,15 @@ SCORING_TOKEN=<32+ chars> uv run uvicorn lendgrid_scoring.app:app --port 8000
 ```
 Then set `SCORING_URL=http://localhost:8000` and the same `SCORING_TOKEN` in the root `.env`.
 
+## Documents (`POST /v1/documents/read`)
+Reads a national ID (`X-Document-Kind: id_front`) or payslip (`payslip`) sent as JPEG, PNG, WebP or PDF, and returns
+the fields it found (docs/11-INSTANT-DECISIONS-AND-DOCUMENTS.md §3). PDFs with a text layer are read with pdfplumber;
+photos and scans go through Tesseract (`apt install tesseract-ocr`, included in `infra/docker/scoring.Dockerfile`)
+over stdin and stdout, so no copy of the image is written. Values are returned, never logged. Without Tesseract,
+photos come back `unsupported` and text PDFs still work. Field parsers in `src/lendgrid_scoring/documents/fields.py`
+are pure functions of the text and are tested with made-up layouts only; measure them on real samples before relying
+on them (real IDs and payslips never go in the repository).
+
 ## Parsers
 - `ecocash` (1.0.0): EcoCash wallet statement as downloaded in 2026 (JasperReports layout). Fee and tax lines
   printed out of posting order are put back in order by their running balance (`chain_same_time`).

@@ -76,6 +76,14 @@ function assertRules(t: ProductCreateRequest): void {
   });
   const ids = (t.policy.rules ?? []).map((r) => r.id);
   if (new Set(ids).size !== ids.length) errors.push({ path: 'policy.rules', message: 'Rule ids must be unique' });
+  // Instant approval (docs/11 §1): the ceiling is in the product's currency and inside its amount range.
+  const instant = t.policy.instant_decision?.approve;
+  if (instant) {
+    const ceiling = parse(instant.max_amount, t.currency).amountMinor;
+    if (ceiling < parse(t.min_amount, t.currency).amountMinor || ceiling > parse(t.max_amount, t.currency).amountMinor) {
+      errors.push({ path: 'policy.instant_decision.approve.max_amount', message: `Between ${t.min_amount} and ${t.max_amount} ${t.currency}` });
+    }
+  }
   if (errors.length) throw new AppError(422, 'VALIDATION_FAILED', 'Invalid policy rule', undefined, errors);
 }
 

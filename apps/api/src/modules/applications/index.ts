@@ -95,6 +95,14 @@ class ApplicationsController {
     return this.apps.reviewDocument(p, id, docId, body, meta);
   }
 
+  /** Reads an ID or payslip and compares it with the application (docs/11 §3). Helps the checker; decides nothing. */
+  @RequirePermission('application.verify')
+  @Post(':id/documents/:docId/read')
+  @HttpCode(200)
+  readDocument(@CurrentPrincipal() p: Principal, @Param('id', uuid()) id: Id, @Param('docId', uuid()) docId: Id, @ReqMeta() meta: RequestMeta) {
+    return this.apps.readDocument(p, id, docId, meta);
+  }
+
   /** Completes verification and scores the application on the server (consent from the borrower's records). */
   @RequirePermission('application.verify', 'application.score')
   @Post(':id/verification/complete')

@@ -123,7 +123,7 @@ describe('ordinary application', () => {
     const appId = (await createApplication(borrower, chiedzaForm).expect(201)).body.id as string;
     expect((await request(http).get(`/v1/applications/${appId}`).set(as('officer')).expect(200)).body.fraud.status).toBe('not_checked');
     const submitted = await toVerification(appId);
-    expect(submitted.body.fraud).toMatchObject({ status: 'clear', flags: [], rules_version: 'fraud-1.0' });
+    expect(submitted.body.fraud).toMatchObject({ status: 'clear', flags: [], rules_version: 'fraud-1.1' });
     expect(submitted.body.fraud_status).toBe('clear');
     await request(http).post(`/v1/applications/${appId}/verification/complete`).set(as('manager')).expect(200);
     // Same (empty) flags at verification: no second check row.

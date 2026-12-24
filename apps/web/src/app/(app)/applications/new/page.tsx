@@ -35,7 +35,7 @@ export default function NewApplicationPage() {
   const [productId, setProductId] = useState('');
   const [f, setF] = useState({
     amount: '', term: '', purpose: '', sector: 'veg', tenure: '', premises: 'stall', daily: '', days: '26', stock: '', claim: '', oblig: '', informal: '',
-    history: 'none', bureau: 'nofile', support: 'none', mukando: 'no',
+    history: 'none', bureau: 'nofile', support: 'none', mukando: 'no', employer: '', net_monthly_income: '',
   });
   const [checks, setChecks] = useState([3, 3, 3, 3, 3]);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -66,6 +66,8 @@ export default function NewApplicationPage() {
         product: product?.segment === 'agri' ? 'agri' : 'trader', sector: f.sector, tenure: num(f.tenure), premises: f.premises, daily: num(f.daily), days: num(f.days),
         stock: num(f.stock), claim: num(f.claim), oblig: num(f.oblig), informal: num(f.informal), history: f.history, bureau: f.bureau, support: f.support,
         mukando: f.mukando, checks,
+        ...(f.employer.trim() ? { employer: f.employer.trim() } : {}),
+        ...(f.net_monthly_income.trim() ? { net_monthly_income: f.net_monthly_income.trim() } : {}),
       },
     };
     const parsed = ApplicationCreateRequest.safeParse(body);
@@ -128,6 +130,13 @@ export default function NewApplicationPage() {
             <SelectField label="Saves in a mukando" value={f.mukando} onChange={set('mukando')} options={{ no: 'No', yes: 'Yes' }} />
           </Grid>
           <p className="mt-3 text-xs text-muted">The bureau answer is only used if the borrower has consented to a bureau check.</p>
+        </Section>
+        <Section title="Salary (if employed)">
+          <Grid>
+            <TextField label="Employer" value={f.employer} onChange={set('employer')} error={errors.employer} />
+            <TextField label={`Take-home pay a month (${product?.currency ?? 'USD'})`} value={f.net_monthly_income} onChange={set('net_monthly_income')} error={errors.net_monthly_income} inputMode="decimal" />
+          </Grid>
+          <p className="mt-3 text-xs text-muted">Not scored. Only compared with a payslip, if one is read during verification.</p>
         </Section>
         <Section title="Site checks (1 poor – 5 strong)">
           <div className="space-y-3">

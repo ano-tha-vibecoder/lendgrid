@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 export const FileKind = z.enum([
-  'id_front', 'id_back', 'selfie', 'proof_of_residence', 'stall_photo', 'farm_photo', 'statement', 'contract', 'signature', 'consent_recording', 'other',
+  'id_front', 'id_back', 'selfie', 'proof_of_residence', 'stall_photo', 'farm_photo', 'statement', 'contract', 'signature', 'consent_recording', 'other', 'payslip',
 ]);
 export const FileMime = z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'audio/mpeg', 'audio/mp4']);
 

@@ -1,5 +1,6 @@
 /** Drizzle mapping of migrations/0007_applications.sql (the SQL is the source of truth: state guard, CHECKs). */
 import { bigint, char, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bytea } from './identity.js';
 
 export const APPLICATION_STATES = ['DRAFT', 'SUBMITTED', 'IN_VERIFICATION', 'IN_REVIEW', 'APPROVED', 'DECLINED', 'REFERRED', 'WITHDRAWN'] as const;
 export type ApplicationState = (typeof APPLICATION_STATES)[number];
@@ -36,6 +37,8 @@ export const applications = pgTable('applications', {
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   changeSeq: bigint('change_seq', { mode: 'bigint' }),
+  /** migrations/0020: the instant-decision rule's outcome and reasons at verification complete (no PII). */
+  instantDecision: jsonb('instant_decision').$type<Record<string, unknown>>(),
 });
 
 export const applicationDocuments = pgTable('application_documents', {
@@ -48,6 +51,13 @@ export const applicationDocuments = pgTable('application_documents', {
   note: text('note').notNull().default(''),
   verifiedBy: uuid('verified_by'),
   verifiedAt: ts('verified_at'),
+  /** migrations/0020: latest document reading. `reading` holds comparisons only; the fields read are encrypted. */
+  readingStatus: text('reading_status', { enum: ['read', 'unreadable', 'unsupported'] }),
+  reading: jsonb('reading').$type<Record<string, unknown>>(),
+  readingFieldsEnc: bytea('reading_fields_enc'),
+  readingFileId: uuid('reading_file_id'),
+  readBy: uuid('read_by'),
+  readAt: ts('read_at'),
 });
 
 /** migrations/0018_fraud_checks.sql: append-only fraud checks and their reviews (docs/09-FRAUD-CHECKS.md). */
@@ -56,7 +66,7 @@ export const fraudChecks = pgTable('fraud_checks', {
   tenantId: uuid('tenant_id').notNull(),
   applicationId: uuid('application_id').notNull(),
   rulesVersion: text('rules_version').notNull(),
-  trigger: text('trigger', { enum: ['submit', 'verification', 'manual'] }).notNull(),
+  trigger: text('trigger', { enum: ['submit', 'verification', 'manual', 'document'] }).notNull(),
   facts: jsonb('facts').$type<Record<string, unknown>>().notNull(),
   flags: jsonb('flags').$type<unknown[]>().notNull(),
   outcome: text('outcome', { enum: ['clear', 'flagged'] }).notNull(),

@@ -5,7 +5,7 @@ import { AuditModule, type RequestMeta } from '../audit/index.js';
 import { CurrentPrincipal, ReqMeta, RequirePermission, type Principal } from '../identity/index.js';
 import { DecisioningService, type DecisionDto, type ScoreRunDto } from './decisioning.service.js';
 
-export { DecisioningService } from './decisioning.service.js';
+export { DecisioningService, type ScoreRunDto } from './decisioning.service.js';
 
 /**
  * Scoring and credit decisions (docs/06-SCORING.md §1). The scorecard runs on the server from

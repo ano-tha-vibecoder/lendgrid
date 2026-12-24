@@ -10,6 +10,7 @@ import { ConsoleSmsSender, SMS_SENDER, UnavailableSmsSender } from './sms.js';
 import { EsmsSmsSender } from './sms-esms.js';
 import { AfricalaSmsSender } from './sms-africala.js';
 import { EcoPayBatchProvider, PAYOUT_PROVIDER, SimulatedPayoutProvider, UnavailablePayoutProvider } from './payout-provider.js';
+import { DOCUMENT_READER, HttpDocumentReader, UnconfiguredReader } from './document-reader.js';
 import { HttpStatementExtractor, STATEMENT_EXTRACTOR, UnconfiguredExtractor } from './statement-extractor.js';
 import { LocalDiskStorage, OBJECT_STORAGE, S3Storage, type ObjectStorage } from './storage.js';
 import { ClamdScanner, NoopScanner, VIRUS_SCANNER } from './virus-scan.js';
@@ -61,8 +62,12 @@ export class CoreModule {
           provide: STATEMENT_EXTRACTOR,
           useValue: config.SCORING_URL ? new HttpStatementExtractor(config.SCORING_URL, config.SCORING_TOKEN!) : new UnconfiguredExtractor(),
         },
+        {
+          provide: DOCUMENT_READER,
+          useValue: config.SCORING_URL && config.DOCUMENT_READER !== 'none' ? new HttpDocumentReader(config.SCORING_URL, config.SCORING_TOKEN!) : new UnconfiguredReader(),
+        },
       ],
-      exports: [APP_CONFIG, DB, DATABASE, REDIS, CryptoService, RateLimiter, OBJECT_STORAGE, VIRUS_SCANNER, SMS_SENDER, STATEMENT_EXTRACTOR, PAYOUT_PROVIDER],
+      exports: [APP_CONFIG, DB, DATABASE, REDIS, CryptoService, RateLimiter, OBJECT_STORAGE, VIRUS_SCANNER, SMS_SENDER, STATEMENT_EXTRACTOR, DOCUMENT_READER, PAYOUT_PROVIDER],
     };
   }
 }

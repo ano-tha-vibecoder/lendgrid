@@ -14,6 +14,7 @@ import { formatDate, formatMoney } from '@/lib/format';
 const COMMON_FIELDS: [string, string][] = [
   ['oblig', 'Other loan repayments / month (USD)'], ['informal', 'Informal debts / month (USD)'], ['history', 'History with us'],
   ['bureau', 'Credit bureau'], ['support', 'Guarantor or group'], ['mukando', 'Saves in a mukando'],
+  ['employer', 'Employer'], ['net_monthly_income', 'Take-home pay / month'],
 ];
 const TRADER_FIELDS: [string, string][] = [
   ['sector', 'Sector'], ['premises', 'Premises'], ['tenure', 'Months trading'], ['daily', 'Daily sales (USD)'], ['days', 'Trading days / month'],
@@ -112,11 +113,15 @@ export default function ApplicationPage() {
                       <span className={`ml-2 text-xs font-semibold ${d.status === 'verified' ? 'text-forest-700' : d.status === 'rejected' ? 'text-danger' : 'text-warn'}`}>{d.status}</span>
                       {d.verified_by ? <div className="text-xs text-muted">{d.verified_by}{d.note ? `: ${d.note}` : ''}</div> : null}
                       {!d.file_id ? <div className="text-xs text-danger">Not uploaded yet</div> : null}
+                      {d.reading ? <ReadingChecks reading={d.reading} currency={a.currency} /> : null}
                     </div>
                     <span className="flex gap-1">
                       {d.file_id ? <ViewFile fileId={d.file_id} /> : null}
                       {a.state === 'IN_VERIFICATION' && can('application.verify') && !mine ? (
                         <>
+                          {READABLE.has(d.kind) ? (
+                            <Btn small disabled={busy || !d.file_id} onClick={() => act(`documents/${d.id}/read`)}>{d.reading ? 'Read again' : 'Read'}</Btn>
+                          ) : null}
                           <Btn small disabled={busy || !d.file_id} onClick={() => act(`documents/${d.id}`, { status: 'verified' })}>Verify</Btn>
                           <Btn small danger disabled={busy} onClick={() => act(`documents/${d.id}`, { status: 'rejected', note: 'Not acceptable' })}>Reject</Btn>
                         </>
@@ -142,6 +147,8 @@ export default function ApplicationPage() {
         </div>
 
         <div className="space-y-6">
+          {a.instant_decision ? <InstantDecisionPanel decision={a.instant_decision} /> : null}
+
           {a.score ? (
             <Panel title="Score" aside={<span className="font-mono text-xs text-muted">{a.score.scorecard_version}</span>}>
               <div className="grid grid-cols-3 gap-3 text-center">
@@ -405,6 +412,36 @@ function ReplayPanel({ appId }: { appId: string }) {
           </div>
         )
       ) : null}
+    </Panel>
+  );
+}
+
+const READABLE = new Set<string>(['id_front', 'payslip']);
+const CHECK_TONE = { match: 'text-forest-700', mismatch: 'text-danger', not_found: 'text-warn', not_compared: 'text-muted' } as const;
+
+/** What the document reading found (docs/11 §3). It never decides: the officer still verifies or rejects the document. */
+function ReadingChecks({ reading, currency }: { reading: NonNullable<ApplicationDto['documents'][number]['reading']>; currency: string }) {
+  if (reading.status !== 'read') {
+    return <div className="mt-1 text-xs text-warn">{reading.status === 'unreadable' ? 'Could not read this document. Check it by eye.' : 'This file type cannot be read. Check it by eye.'}</div>;
+  }
+  return (
+    <div className="mt-1 space-y-0.5 text-xs">
+      {reading.stale ? <div className="text-warn">A newer file was uploaded after this reading. Read it again.</div> : null}
+      {reading.checks.map((c) => <div key={c.field} className={CHECK_TONE[c.result]}>{c.message}</div>)}
+      {reading.payslip?.net_pay ? (
+        <div className="text-muted">Payslip: net {formatMoney(reading.payslip.net_pay, reading.payslip.currency ?? currency)}{reading.payslip.pay_date ? ` · paid ${formatDate(reading.payslip.pay_date)}` : ''}</div>
+      ) : null}
+      <div className="text-muted">Read {reading.read_at ? formatDate(reading.read_at) : ''}{reading.read_by ? ` by ${reading.read_by}` : ''}. Check each value against the document before you verify it.</div>
+    </div>
+  );
+}
+
+/** The product's instant-decision rule (docs/11 §1): a fixed rule on the scorecard result, not a model. */
+function InstantDecisionPanel({ decision }: { decision: NonNullable<ApplicationDto['instant_decision']> }) {
+  const title = decision.applied ? (decision.outcome === 'approve' ? 'Approved instantly' : 'Declined instantly') : 'Sent for a person to decide';
+  return (
+    <Panel title={title} aside={<span className="font-mono text-xs text-muted">{decision.version}</span>}>
+      <ul className="list-disc pl-5 text-sm text-ink-soft">{decision.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
     </Panel>
   );
 }

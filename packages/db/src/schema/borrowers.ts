@@ -14,7 +14,7 @@ export type ConsentPurpose = (typeof CONSENT_PURPOSES)[number];
 export const CONSENT_CHANNELS = ['field_app', 'branch', 'ussd', 'whatsapp', 'web', 'legacy_import'] as const;
 export type ConsentChannel = (typeof CONSENT_CHANNELS)[number];
 export const FILE_KINDS = [
-  'id_front', 'id_back', 'selfie', 'proof_of_residence', 'stall_photo', 'farm_photo', 'statement', 'contract', 'signature', 'consent_recording', 'other', 'export',
+  'id_front', 'id_back', 'selfie', 'proof_of_residence', 'stall_photo', 'farm_photo', 'statement', 'contract', 'signature', 'consent_recording', 'other', 'export', 'payslip',
 ] as const;
 export const FILE_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'audio/mpeg', 'audio/mp4', 'text/csv'] as const;
 export const FILE_OWNER_TYPES = ['borrower', 'application', 'loan', 'kyc', 'statement', 'consent', 'export'] as const;

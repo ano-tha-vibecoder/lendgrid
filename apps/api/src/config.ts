@@ -64,6 +64,11 @@ const Env = z.object({
   /** Where borrowers open pay links (<this>/p/<org>/<token>). Defaults to the first WEB_ORIGIN. */
   PAY_PAGE_URL: z.url().optional(),
   SCORING_TOKEN: z.string().min(32, 'SCORING_TOKEN must be at least 32 characters').optional(),
+  /**
+   * Document reading (docs/11 §3). scoring_service (default when SCORING_URL is set): LendGrid's own Python service reads
+   * IDs and payslips locally. none: switched off. A hosted provider would add its own value and read its key from the environment.
+   */
+  DOCUMENT_READER: blankAsUnset(z.enum(['scoring_service', 'none']).optional()),
 });
 
 export type AppConfig = z.infer<typeof Env> & { cookieSecure: boolean; logFormat: 'json' | 'pretty'; payPageUrl: string };

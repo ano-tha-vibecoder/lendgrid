@@ -40,3 +40,23 @@ class ParseResult(BaseModel):
     tamper_flags: list[TamperFlag]
     error: str | None = None
     service_version: str
+
+
+class DocumentFields(BaseModel):
+    full_name: str | None = None
+    national_id: str | None = None  # as printed, e.g. 63-123456 A 78; the core API canonicalises and never stores it in plain text
+    date_of_birth: str | None = None  # YYYY-MM-DD
+    employer: str | None = None
+    net_pay: str | None = None  # string decimal
+    gross_pay: str | None = None
+    pay_date: str | None = None
+    currency: Literal["USD", "ZWG"] | None = None
+
+
+class DocumentReadResult(BaseModel):
+    """Response contract for POST /v1/documents/read (docs/11-INSTANT-DECISIONS-AND-DOCUMENTS.md §3)."""
+
+    status: Literal["read", "unreadable", "unsupported"]
+    engine: str  # 'pdf-text', 'tesseract' or 'none'
+    fields: DocumentFields
+    warnings: list[str]

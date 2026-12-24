@@ -4,12 +4,13 @@ import { evaluateFraud, FRAUD_THRESHOLDS, sameFlags, type FraudFacts } from './f
 
 const clean: FraudFacts = {
   prior_confirmed_fraud: 0, open_applications_other: 0, phone_shared_with: 0, possible_duplicate: false, phone_group_applications_30d: 1,
-  nearby_borrowers_30d: 0,
+  nearby_borrowers_30d: 0, document_id_other_borrowers: 0, document_mismatches: 0,
 };
 
 const facts = fc.record({
   prior_confirmed_fraud: fc.nat(5), open_applications_other: fc.nat(5), phone_shared_with: fc.nat(5), possible_duplicate: fc.boolean(),
   phone_group_applications_30d: fc.nat(10), nearby_borrowers_30d: fc.option(fc.nat(20), { nil: null }),
+  document_id_other_borrowers: fc.nat(3), document_mismatches: fc.nat(3),
 });
 
 describe('evaluateFraud', () => {
@@ -27,6 +28,8 @@ describe('evaluateFraud', () => {
     expect(codes({ phone_group_applications_30d: FRAUD_THRESHOLDS.phoneGroupApplications30d - 1 })).toEqual([]);
     expect(codes({ nearby_borrowers_30d: FRAUD_THRESHOLDS.nearbyBorrowers30d })).toEqual(['LOCATION_CLUSTER']);
     expect(codes({ nearby_borrowers_30d: null })).toEqual([]);
+    expect(codes({ document_id_other_borrowers: 1 })).toEqual(['DOCUMENT_ID_OTHER_BORROWER']);
+    expect(codes({ document_mismatches: 2 })).toEqual(['DOCUMENT_MISMATCH']);
   });
 
   it('puts high-severity flags first and attaches related ids', () => {
@@ -51,6 +54,8 @@ describe('evaluateFraud', () => {
           possible_duplicate: a.possible_duplicate || b.possible_duplicate,
           phone_group_applications_30d: Math.max(a.phone_group_applications_30d, b.phone_group_applications_30d),
           nearby_borrowers_30d: a.nearby_borrowers_30d === null ? b.nearby_borrowers_30d : Math.max(a.nearby_borrowers_30d, b.nearby_borrowers_30d ?? 0),
+          document_id_other_borrowers: Math.max(a.document_id_other_borrowers, b.document_id_other_borrowers),
+          document_mismatches: Math.max(a.document_mismatches, b.document_mismatches),
         };
         const worseCodes = new Set(evaluateFraud(worse).flags.map((f) => f.code));
         for (const f of r.flags) expect(worseCodes.has(f.code)).toBe(true);
